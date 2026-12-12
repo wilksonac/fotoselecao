@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
+import SearchableClientSelect from '../components/SearchableClientSelect';
 const PaymentReport = lazy(() => import('../components/PaymentReport'));
 const ActivityHistory = lazy(() => import('../components/ActivityHistory'));
 const HdArchiveSearch = lazy(() => import('../components/HdArchiveSearch'));
@@ -4173,19 +4174,13 @@ export default function AdminDashboard({
                     Nenhum cliente cadastrado. Selecione "Novo Cadastro" para criar na hora!
                   </p>
                 ) : (
-                  <select
-                    required={clientMode === 'existing'}
+                  <SearchableClientSelect
+                    clients={clientes}
                     value={galleryForm.id_cliente}
-                    onChange={(e) => setGalleryForm({ ...galleryForm, id_cliente: e.target.value })}
-                    className="w-full px-4 py-2 border border-stone-200 rounded text-sm focus:outline-none focus:border-stone-900 bg-white cursor-pointer"
-                  >
-                    <option value="">Selecione o Cliente...</option>
-                    {clientes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nome} ({c.email})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(clientId) => setGalleryForm({ ...galleryForm, id_cliente: clientId })}
+                    required={clientMode === 'existing'}
+                    placeholder="Digite o nome, e-mail ou WhatsApp para procurar..."
+                  />
                 )}
 
                 {(() => {
@@ -8484,16 +8479,13 @@ function InlineAssociateClient({ evento, clientes, associatedClients, onAssociat
 
       {mode === 'select' ? (
         <div>
-          <select
+          <SearchableClientSelect
+            clients={unassociated}
             value={selectedId}
-            onChange={(e) => setSelectedId(e.target.value)}
-            className="w-full p-2 border border-stone-200 rounded text-[11px] focus:outline-none focus:border-stone-900 bg-white"
-          >
-            <option value="">-- Selecione o Cliente --</option>
-            {unassociated.map(c => (
-              <option key={c.id} value={c.id}>{c.nome} ({c.email})</option>
-            ))}
-          </select>
+            onChange={setSelectedId}
+            compact
+            placeholder="Digite o nome ou e-mail do cliente..."
+          />
         </div>
       ) : (
         <div className="space-y-2 text-[11px]">

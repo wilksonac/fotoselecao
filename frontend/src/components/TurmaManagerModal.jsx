@@ -6,6 +6,7 @@ import {
   searchEventFacesAws
 } from '../lib/faceRecognition';
 import FormaturaImportModal from './FormaturaImportModal';
+import SearchableClientSelect from './SearchableClientSelect';
 
 export default function TurmaManagerModal({
   evento,
@@ -698,19 +699,14 @@ export default function TurmaManagerModal({
                   </button>
                 )}
                 {unlinkedClients.length > 0 && onAssociateClientToEvent && (
-                  <div className="flex items-center gap-1.5">
-                    <select
+                  <div className="flex items-center gap-1.5 min-w-[260px]">
+                    <SearchableClientSelect
+                      clients={unlinkedClients}
                       value={associateClientId}
-                      onChange={(e) => setAssociateClientId(e.target.value)}
-                      className="px-2.5 py-2 bg-white text-stone-900 border border-stone-200 rounded-lg text-xs focus:outline-none focus:border-stone-900 max-w-[220px]"
-                    >
-                      <option value="">+ Vincular cliente cadastrado...</option>
-                      {unlinkedClients.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.nome}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setAssociateClientId}
+                      compact
+                      placeholder="+ Procurar cliente cadastrado..."
+                    />
                     <button
                       type="button"
                       disabled={!associateClientId}
@@ -720,7 +716,7 @@ export default function TurmaManagerModal({
                         setAssociateClientId('');
                         notify('Aluno vinculado à turma!', 'success');
                       }}
-                      className="px-3 py-2 bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+                      className="px-3 py-2 bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap"
                     >
                       Vincular
                     </button>
