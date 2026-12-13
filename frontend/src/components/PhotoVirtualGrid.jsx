@@ -1340,8 +1340,20 @@ export default function PhotoVirtualGrid({
     : 0;
   const hasUnpaidAlbumExtras = albumExtrasCount > 0 && effectiveAlbumExtraPrice > 0 && !isAlbumPaid;
   const isDownloadBlocked = hasUnpaidExtras;
+  const hasPixConfigured = Boolean(String(mercadoPagoToken || '').trim());
   // Download liberado quando o fotógrafo permitiu OU quando o cliente já pagou os extras via PIX (e não há novas extras pendentes)
   const canDownload = (permitirDownload || isPaid || paidLocally) && selectedCount > 0;
+
+  const cleanPhotographerPhone = String(photographerWhatsapp || '').replace(/\D/g, '');
+  const formattedWhatsappPhone = cleanPhotographerPhone
+    ? (cleanPhotographerPhone.startsWith('55') ? cleanPhotographerPhone : `55${cleanPhotographerPhone}`)
+    : '';
+  const whatsappFinishMessage = isDownloadBlocked && !hasPixConfigured
+    ? `Oi! Finalizei a seleção das fotos da galeria "${tituloEvent}". Foram selecionadas ${selectedCount} fotos (${unpaidExtrasCount} extra${unpaidExtrasCount === 1 ? '' : 's'}). Efetuei/quero combinar o pagamento das fotos extras para confirmar e liberar o download!`
+    : `Oi! Finalizei a seleção das fotos da galeria "${tituloEvent}". Foram selecionadas ${selectedCount} fotos.`;
+  const whatsappFinishUrl = formattedWhatsappPhone
+    ? `https://api.whatsapp.com/send?phone=${formattedWhatsappPhone}&text=${encodeURIComponent(whatsappFinishMessage)}`
+    : `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappFinishMessage)}`;
 
   // Formata data do padrão americano AAAA-MM-DD para o padrão brasileiro DD/MM/AAAA
   const formattedDate = useMemo(() => {
@@ -1872,19 +1884,26 @@ export default function PhotoVirtualGrid({
             Enviar Seleção
           </button>
         ) : (
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+            {/* Aviso amigável quando há extras pendentes e o fotógrafo não usa PIX automático */}
+            {isDownloadBlocked && !hasPixConfigured && (
+              <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] sm:text-[11px] font-semibold leading-tight max-w-[260px] sm:max-w-[340px]">
+                ⏳ Pagamento de {unpaidExtrasCount} extra{unpaidExtrasCount === 1 ? '' : 's'} pendente. Após efetuar o pagamento, confirme com o fotógrafo para liberar o download.
+              </div>
+            )}
+
             {/* Botão de Avisar WhatsApp */}
             <a
-              href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`Oi! Finalizei a seleção das fotos da galeria "${tituloEvent}". Foram selecionadas ${selectedCount} fotos.`)}`}
+              href={whatsappFinishUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="px-4 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-750 text-white rounded text-[10px] sm:text-xs font-bold uppercase tracking-widest transition-all duration-300 flex items-center gap-1.5 shadow-sm active:scale-95 text-center justify-center flex-shrink-0"
             >
-              💬 WhatsApp
+              {isDownloadBlocked && !hasPixConfigured ? '💬 Confirmar com Fotógrafo' : '💬 WhatsApp'}
             </a>
 
-            {/* Download Button (se permitido ou se o PIX dos extras foi pago) */}
-            {canDownload && (
+            {/* Download Button (oculto quando há extras pendentes sem PIX automático) */}
+            {canDownload && !(isDownloadBlocked && !hasPixConfigured) && (
               <div className="flex flex-col items-end gap-1 flex-shrink-0">
                 <button
                   type="button"
@@ -1947,8 +1966,8 @@ export default function PhotoVirtualGrid({
               </button>
             )}
 
-            {/* Botão de Pagar PIX (se houver extras pendentes de pagamento) */}
-            {isDownloadBlocked && (
+            {/* Botão de Pagar PIX (somente se o fotógrafo tiver PIX Mercado Pago configurado) */}
+            {isDownloadBlocked && hasPixConfigured && (
               <button
                 type="button"
                 onClick={() => setIsPaymentModalOpen(true)}
@@ -1987,6 +2006,11 @@ export default function PhotoVirtualGrid({
                       {valorFotoExtra && valorFotoExtra > 0 && ` Valor a pagar: R$ ${(unpaidExtrasCount * valorFotoExtra).toFixed(2).replace('.', ',')}`}
                     </span>
                   )}
+                  {hasUnpaidExtras && !hasPixConfigured && (
+                    <span className="block mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 normal-case tracking-normal text-[11px] font-medium leading-snug">
+                      A seleção será enviada <strong>sem a opção de download liberada</strong>. Após efetuar o pagamento das fotos extras, confirme diretamente com o fotógrafo para liberar o download.
+                    </span>
+                  )}
                 </>
               )}
               <span className="block mt-2">Após enviar, a seleção não poderá ser alterada.</span>
@@ -2001,7 +2025,7 @@ export default function PhotoVirtualGrid({
               </button>
               <button
                 onClick={() => {
-                  if (hasUnpaidExtras) {
+                  if (hasUnpaidExtras && hasPixConfigured) {
                     setShowConfirmModal(false);
                     setIsPaymentModalOpen(true);
                   } else {
@@ -2010,8 +2034,10 @@ export default function PhotoVirtualGrid({
                 }}
                 className="px-5 py-2 bg-stone-900 hover:bg-stone-850 text-white rounded text-[10px] font-bold uppercase tracking-widest transition-all"
               >
-                {hasUnpaidExtras
+                {hasUnpaidExtras && hasPixConfigured
                   ? 'Pagar PIX e Finalizar'
+                  : hasUnpaidExtras
+                  ? 'Finalizar Seleção'
                   : 'Confirmar e Enviar'}
               </button>
             </div>
@@ -2063,6 +2089,11 @@ export default function PhotoVirtualGrid({
                   {effectiveAlbumExtraPrice > 0 && ` Valor extra a pagar: R$ ${(albumExtrasCount * effectiveAlbumExtraPrice).toFixed(2).replace('.', ',')}`}
                 </span>
               )}
+              {hasUnpaidAlbumExtras && !hasPixConfigured && (
+                <span className="block mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 normal-case tracking-normal text-[11px] font-medium leading-snug">
+                  Após efetuar o pagamento das fotos extras do álbum, confirme diretamente com o fotógrafo.
+                </span>
+              )}
               <span className="block mt-2">Após enviar, a escolha do álbum será encaminhada para diagramação.</span>
             </p>
             <div className="flex gap-3 justify-center">
@@ -2076,7 +2107,7 @@ export default function PhotoVirtualGrid({
               <button
                 type="button"
                 onClick={() => {
-                  if (hasUnpaidAlbumExtras) {
+                  if (hasUnpaidAlbumExtras && hasPixConfigured) {
                     setShowAlbumConfirmModal(false);
                     setIsAlbumPaymentModalOpen(true);
                   } else {
@@ -2085,7 +2116,7 @@ export default function PhotoVirtualGrid({
                 }}
                 className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold uppercase tracking-widest transition-all"
               >
-                {hasUnpaidAlbumExtras ? 'Pagar PIX e Finalizar Álbum' : 'Confirmar Álbum'}
+                {hasUnpaidAlbumExtras && hasPixConfigured ? 'Pagar PIX e Finalizar Álbum' : 'Confirmar Álbum'}
               </button>
             </div>
           </div>

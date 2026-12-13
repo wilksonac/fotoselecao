@@ -22,7 +22,7 @@ export default function PaymentModal({
   const extraCount = Math.max(0, selectedCount - (limiteFotos ?? 0));
   const valorUnitario = parseFloat(valorFotoExtra) || 0;
   const totalAmount = extraCount * valorUnitario;
-  const effectiveToken = (mercadoPagoToken || (typeof window !== 'undefined' ? localStorage.getItem('mercado_pago_token') : '') || '').trim();
+  const effectiveToken = String(mercadoPagoToken || '').trim();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -39,6 +39,14 @@ export default function PaymentModal({
     if (!isOpen) {
       setPixData(null);
       setIsApproved(false);
+      setError(null);
+      return;
+    }
+
+    if (!effectiveToken) {
+      setPixData(null);
+      setIsApproved(false);
+      setLoading(false);
       setError(null);
       return;
     }

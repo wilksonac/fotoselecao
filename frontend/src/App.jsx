@@ -4571,8 +4571,9 @@ export default function App() {
               clienteObj={currentClient}
               eventoObj={matchedEvent}
               mercadoPagoToken={
-                galleryPlan.features.onlinePayment
-                  ? (magicPhotographerProfile?.mercado_pago_token || contato?.mercado_pago_token || '')
+                galleryPlan.features.onlinePayment &&
+                (magicPhotographerProfile ? magicPhotographerProfile.mercado_pago_ativo !== false : contato?.mercado_pago_ativo !== false)
+                  ? String(magicPhotographerProfile?.mercado_pago_token || contato?.mercado_pago_token || '').trim()
                   : ''
               }
               photographerWhatsapp={
