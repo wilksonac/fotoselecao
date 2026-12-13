@@ -1,8 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { addDoc, collection, doc, getDoc, increment, setDoc, updateDoc } from 'firebase/firestore';
+import React, { useEffect, useState } from 'react';
+import { addDoc, collection, doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import {
-  PLANS,
   PLAN_LIST,
   CREDIT_PACKS,
   BILLING_MODES,
@@ -62,7 +61,6 @@ export default function PhotographerProfileModal({
   const [pixCopied, setPixCopied] = useState(false);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentSubmitted, setPaymentSubmitted] = useState(false);
-  const activatedPaymentIdsRef = useRef(new Set());
 
   useEffect(() => {
     if (activeSubTab !== 'plan') return;
@@ -121,76 +119,6 @@ export default function PhotographerProfileModal({
     }
   };
 
-  const activateApprovedSaasPayment = async (checkData) => {
-    const uid = profile?.uid || profile?.id || auth?.currentUser?.uid;
-    if (!db || !uid || !checkData?.paymentId) return;
-    const mpDocId = `mp_${checkData.paymentId}`;
-    if (activatedPaymentIdsRef.current.has(mpDocId)) return;
-    activatedPaymentIdsRef.current.add(mpDocId);
-
-    try {
-      const paymentDocRef = doc(db, 'saas_payments', mpDocId);
-      const existingSnap = await getDoc(paymentDocRef);
-      if (existingSnap.exists()) {
-        setAutoPixApproved(true);
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-      await setDoc(paymentDocRef, {
-        photographer_id: uid,
-        photographer_name: profile?.studio_name || profile?.nome || 'Fotógrafo',
-        photographer_email: profile?.email || auth?.currentUser?.email || '',
-        type: checkData.type,
-        item_id: checkData.itemId,
-        item_label: checkData.label || checkoutItem?.label || 'Assinatura FOTOSELECAO',
-        plan_id: checkData.planId || null,
-        credits_amount: Number(checkData.creditsAmount || 0),
-        amount: Number(checkData.amount || checkoutItem?.amount || 0),
-        status: 'approved',
-        metodo: 'pix_auto',
-        mp_payment_id: String(checkData.paymentId),
-        approved_at: checkData.dateApproved || nowIso,
-        created_at: nowIso
-      });
-
-      const currentMode = profile?.billing_mode || 'storage';
-      const currentPlan = profile?.plan || 'starter';
-
-      if (checkData.type === 'credits' && Number(checkData.creditsAmount) > 0) {
-        const nextMode =
-          currentMode === 'storage' && currentPlan === 'starter'
-            ? 'credits'
-            : currentMode === 'storage'
-            ? 'hybrid'
-            : currentMode;
-        await updateDoc(doc(db, 'photographers', uid), {
-          photo_credits_balance: increment(Math.round(Number(checkData.creditsAmount))),
-          billing_mode: nextMode,
-          last_auto_pix_id: mpDocId,
-          updated_at: nowIso
-        });
-      } else if (checkData.type === 'plan' && checkData.planId && PLANS[checkData.planId]) {
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-        const nextMode = currentMode === 'credits' ? 'hybrid' : currentMode;
-        await updateDoc(doc(db, 'photographers', uid), {
-          plan: checkData.planId,
-          storage_limit_bytes: PLANS[checkData.planId].storageLimitBytes,
-          billing_mode: nextMode,
-          plan_expires_at: expiresAt,
-          last_auto_pix_id: mpDocId,
-          updated_at: nowIso
-        });
-      }
-
-      setAutoPixApproved(true);
-    } catch (err) {
-      activatedPaymentIdsRef.current.delete(mpDocId);
-      console.error('[SAAS PIX] Erro ao ativar plano/créditos automaticamente:', err);
-      setAutoPixError('Pagamento aprovado no PIX, mas houve erro ao gravar no banco. Avise o suporte com o ID #' + checkData.paymentId);
-    }
-  };
-
   const checkAutoPixNow = async (manual = false) => {
     if (!autoPixData?.paymentId || autoPixApproved) return;
     if (manual) setAutoPixChecking(true);
@@ -210,7 +138,13 @@ export default function PhotographerProfileModal({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.isApproved) {
-        await activateApprovedSaasPayment(data);
+        if (data.serverActivated) {
+          setAutoPixApproved(true);
+        } else {
+          setAutoPixError(
+            `Pagamento PIX aprovado (#${data.paymentId}), mas FIREBASE_SERVICE_ACCOUNT_JSON não está ativa no servidor. Informe o ID ao suporte.`
+          );
+        }
       }
     } catch (err) {
       if (manual) console.error('[SAAS PIX] Erro ao verificar PIX:', err);

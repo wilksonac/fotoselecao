@@ -4,6 +4,14 @@
  * nunca exposto no navegador dos fotógrafos.
  */
 import { verifyFirebaseAdmin, isAllowedOrigin } from './_verifyAdmin.js';
+import { fsGetDoc, fsPatchDoc, isFirestoreAdminConfigured } from './_firestoreAdmin.js';
+
+const GB = 1024 * 1024 * 1024;
+const PLAN_STORAGE_BYTES = {
+  pro: 5 * GB,
+  studio: 20 * GB,
+  master: 70 * GB
+};
 
 const SAAS_CATALOG = {
   plan: {
@@ -158,12 +166,76 @@ export default async function handler(req, res) {
 
       const catalogItem = SAAS_CATALOG[refType]?.[refItemId] || null;
       const isApproved = data.status === 'approved';
+      let serverActivated = false;
+
+      if (isApproved && catalogItem && isFirestoreAdminConfigured()) {
+        const mpDocId = `mp_${data.id}`;
+        const existingPay = await fsGetDoc(`saas_payments/${mpDocId}`);
+
+        if (existingPay && existingPay.status === 'approved') {
+          serverActivated = true;
+        } else {
+          const nowIso = new Date().toISOString();
+          const currentProfile = (await fsGetDoc(`photographers/${authCheck.uid}`)) || {};
+          const currentMode = String(currentProfile.billing_mode || 'storage');
+          const currentPlan = String(currentProfile.plan || 'starter');
+          const currentCredits = Math.max(0, Math.floor(Number(currentProfile.photo_credits_balance) || 0));
+
+          // 1. Grava o recibo aprovado de forma idempotente (servidor autenticado via Service Account)
+          await fsPatchDoc(`saas_payments/${mpDocId}`, {
+            photographer_id: authCheck.uid,
+            photographer_name: String(currentProfile.studio_name || currentProfile.nome || 'Fotógrafo'),
+            photographer_email: String(currentProfile.email || authCheck.email || ''),
+            type: refType,
+            item_id: refItemId,
+            item_label: catalogItem.label,
+            plan_id: catalogItem.planId || '',
+            credits_amount: Number(catalogItem.credits || 0),
+            amount: Number(data.transaction_amount || catalogItem.amount || 0),
+            status: 'approved',
+            metodo: 'pix_auto',
+            mp_payment_id: String(data.id),
+            approved_at: data.date_approved || nowIso,
+            created_at: nowIso
+          });
+
+          // 2. Libera o plano mensal ou soma os créditos diretamente no documento do fotógrafo
+          if (refType === 'credits' && Number(catalogItem.credits) > 0) {
+            const nextMode =
+              currentMode === 'storage' && currentPlan === 'starter'
+                ? 'credits'
+                : currentMode === 'storage'
+                ? 'hybrid'
+                : currentMode;
+            await fsPatchDoc(`photographers/${authCheck.uid}`, {
+              photo_credits_balance: currentCredits + Math.round(Number(catalogItem.credits)),
+              billing_mode: nextMode,
+              last_auto_pix_id: mpDocId,
+              updated_at: nowIso
+            });
+          } else if (refType === 'plan' && catalogItem.planId && PLAN_STORAGE_BYTES[catalogItem.planId]) {
+            const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+            const nextMode = currentMode === 'credits' ? 'hybrid' : currentMode;
+            await fsPatchDoc(`photographers/${authCheck.uid}`, {
+              plan: catalogItem.planId,
+              storage_limit_bytes: PLAN_STORAGE_BYTES[catalogItem.planId],
+              billing_mode: nextMode,
+              plan_expires_at: expiresAt,
+              last_auto_pix_id: mpDocId,
+              updated_at: nowIso
+            });
+          }
+
+          serverActivated = true;
+        }
+      }
 
       return res.status(200).json({
         success: true,
         paymentId: String(data.id),
         status: data.status || 'pending',
         isApproved,
+        serverActivated,
         dateApproved: data.date_approved || null,
         amount: Number(data.transaction_amount || catalogItem?.amount || 0),
         type: refType,
