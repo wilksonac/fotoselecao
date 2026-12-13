@@ -210,7 +210,7 @@ const GridCell = React.memo(({ columnIndex, rowIndex, style, data }) => {
               className={`p-1.5 rounded-full backdrop-blur-md transition-all duration-200 text-[11px] leading-none ${
                 isCompared
                   ? 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-300 opacity-100'
-                  : 'bg-white/80 hover:bg-white text-stone-600 hover:text-indigo-700 opacity-0 group-hover:opacity-100'
+                  : 'bg-white/85 hover:bg-white text-stone-600 hover:text-indigo-700 opacity-95 sm:opacity-0 sm:group-hover:opacity-100'
               }`}
             >
               ⚖️
@@ -225,7 +225,7 @@ const GridCell = React.memo(({ columnIndex, rowIndex, style, data }) => {
                 className={`p-1.5 rounded-full backdrop-blur-md transition-all duration-200 text-[11px] leading-none ${
                   isMaybe
                     ? 'bg-amber-400 text-stone-950 shadow-md opacity-100'
-                    : 'bg-white/80 hover:bg-white text-stone-600 hover:text-amber-600 opacity-0 group-hover:opacity-100'
+                    : 'bg-white/85 hover:bg-white text-stone-600 hover:text-amber-600 opacity-95 sm:opacity-0 sm:group-hover:opacity-100'
                 }`}
               >
                 {isMaybe ? '★' : '☆'}
@@ -578,6 +578,45 @@ export default function PhotoVirtualGrid({
   
   // Estado para visualização de Lightbox, Comparação Lado a Lado e Comentários
   const [activeLightboxIndex, setActiveLightboxIndex] = useState(null);
+  const lightboxTouchRef = useRef({ startX: 0, startY: 0, isSwiping: false });
+  const [lightboxSwipeX, setLightboxSwipeX] = useState(0);
+
+  const handleLightboxTouchStart = (e) => {
+    if (!e.touches || e.touches.length !== 1) return;
+    lightboxTouchRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      isSwiping: true
+    };
+    setLightboxSwipeX(0);
+  };
+
+  const handleLightboxTouchMove = (e) => {
+    if (!lightboxTouchRef.current.isSwiping || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - lightboxTouchRef.current.startX;
+    const dy = e.touches[0].clientY - lightboxTouchRef.current.startY;
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+      setLightboxSwipeX(Math.max(-140, Math.min(140, dx)));
+    }
+  };
+
+  const handleLightboxTouchEnd = (e) => {
+    if (!lightboxTouchRef.current.isSwiping) return;
+    const endX = e.changedTouches?.[0]?.clientX ?? lightboxTouchRef.current.startX;
+    const endY = e.changedTouches?.[0]?.clientY ?? lightboxTouchRef.current.startY;
+    const dx = endX - lightboxTouchRef.current.startX;
+    const dy = endY - lightboxTouchRef.current.startY;
+    lightboxTouchRef.current.isSwiping = false;
+    setLightboxSwipeX(0);
+
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) {
+        setActiveLightboxIndex((prev) => (prev !== null && prev < visiblePhotos.length - 1 ? prev + 1 : prev));
+      } else {
+        setActiveLightboxIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
+      }
+    }
+  };
   const [isShrunk, setIsShrunk] = useState(false);
   const [comparePhotoIds, setComparePhotoIds] = useState([]);
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
@@ -2152,10 +2191,10 @@ export default function PhotoVirtualGrid({
 
       {/* 6. Lightbox Premium de Visualização Ampliada */}
       {activeLightboxIndex !== null && activeLightboxPhoto && (
-        <div className="fixed inset-0 z-50 bg-stone-950/98 backdrop-blur-md flex flex-col justify-between text-white animate-fade-in select-none">
+        <div className="fixed inset-0 z-50 h-[100dvh] overflow-hidden bg-stone-950/98 backdrop-blur-md flex flex-col justify-between text-white animate-fade-in select-none">
           
           {/* Top Header */}
-          <div className="w-full px-6 py-4 flex items-center justify-between bg-gradient-to-b from-black/60 to-transparent">
+          <div className="shrink-0 w-full px-4 sm:px-6 py-3 flex items-center justify-between bg-gradient-to-b from-black/60 to-transparent">
             <div>
               <span className="text-[9px] uppercase tracking-widest text-stone-400 font-bold">Visualização Ampliada</span>
               <div className="flex items-center gap-2 mt-0.5">
@@ -2188,13 +2227,18 @@ export default function PhotoVirtualGrid({
             </div>
           </div>
 
-          {/* Central Image Container with Watermark */}
-          <div className="relative flex-grow flex items-center justify-center p-4">
+          {/* Central Image Container with Watermark + Swipe Touch */}
+          <div
+            className="relative flex-1 min-h-0 w-full flex items-center justify-center px-3 sm:px-14 py-2 overflow-hidden touch-pan-y"
+            onTouchStart={handleLightboxTouchStart}
+            onTouchMove={handleLightboxTouchMove}
+            onTouchEnd={handleLightboxTouchEnd}
+          >
             {/* Left Arrow Button */}
             <button
               onClick={() => setActiveLightboxIndex((prev) => (prev > 0 ? prev - 1 : prev))}
               disabled={activeLightboxIndex === 0}
-              className={`absolute left-4 p-3 rounded-full bg-white/5 hover:bg-white/10 text-white transition-all z-20 ${
+              className={`absolute left-2 sm:left-4 p-2.5 sm:p-3 rounded-full bg-black/40 sm:bg-white/5 hover:bg-white/15 text-white transition-all z-20 ${
                 activeLightboxIndex === 0 ? 'opacity-20 cursor-not-allowed' : 'opacity-100'
               }`}
             >
@@ -2205,8 +2249,11 @@ export default function PhotoVirtualGrid({
 
             {/* Image Wrapper */}
             <div 
-              className="relative max-w-full max-h-[70vh] flex items-center justify-center select-none overflow-hidden bg-stone-900 rounded-lg shadow-2xl border border-white/5"
-              style={{ WebkitTouchCallout: 'none' }}
+              className="relative max-w-full max-h-full flex items-center justify-center select-none overflow-hidden bg-stone-900 rounded-lg shadow-2xl border border-white/5 transition-transform duration-150"
+              style={{
+                WebkitTouchCallout: 'none',
+                transform: lightboxSwipeX ? `translateX(${lightboxSwipeX}px)` : undefined
+              }}
               onContextMenu={(e) => {
                 if (!isAdmin) {
                   e.preventDefault();
@@ -2218,7 +2265,7 @@ export default function PhotoVirtualGrid({
                 src={activeLightboxPhoto.url_storage}
                 alt={activeLightboxPhoto.name}
                 draggable="false"
-                className="max-w-full max-h-[70vh] object-contain pointer-events-none select-none protected-photo"
+                className="max-w-full max-h-[calc(100dvh-215px)] sm:max-h-[calc(100dvh-200px)] w-auto h-auto object-contain pointer-events-none select-none protected-photo"
               />
 
               {/* Película invisível de proteção contra toque longo no celular */}
@@ -2287,8 +2334,8 @@ export default function PhotoVirtualGrid({
           </div>
 
           {/* Bottom Bar: Heart Selection Toggle, Talvez, Comparar & Comentário */}
-          <div className="w-full px-4 sm:px-6 py-4 bg-gradient-to-t from-black/90 via-black/75 to-transparent flex flex-col items-center gap-3">
-            <div className="flex items-center justify-center gap-2.5 flex-wrap">
+          <div className="shrink-0 w-full px-3 sm:px-6 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/95 via-black/80 to-transparent flex flex-col items-center gap-2.5">
+            <div className="flex items-center justify-center gap-2 sm:gap-2.5 flex-wrap">
               {isAlbumMode ? (
                 <button
                   type="button"
