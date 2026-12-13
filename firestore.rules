@@ -58,9 +58,16 @@ service cloud.firestore {
     // Clientes isolados por photographer_id
     match /clientes/{clientId} {
       allow read: if true; // Necessário para identificação do cliente no link mágico
-      allow create: if true; // Permite autocadastro do cliente na galeria + cadastro pelo fotógrafo
-      allow update: if isOwner(resource.data.photographer_id) || true;
-      allow delete: if isOwner(resource.data.photographer_id);
+      allow create: if request.resource.data.photographer_id is string
+        && request.resource.data.photographer_id.size() > 0;
+      allow update: if isOwner(resource.data.photographer_id)
+        || isSuperAdmin()
+        || (
+          request.resource.data.photographer_id == resource.data.photographer_id
+          && request.resource.data.get('email', '') == resource.data.get('email', '')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'telefone', 'whatsapp'])
+        );
+      allow delete: if isOwner(resource.data.photographer_id) || isSuperAdmin();
     }
 
     // Eventos / Galerias isolados por photographer_id
@@ -68,11 +75,23 @@ service cloud.firestore {
       allow read: if true; // Necessário para abrir a galeria pelo token mágico (?gallery=token)
       allow create: if isSignedIn() && request.resource.data.photographer_id == request.auth.uid;
       allow update: if isOwner(resource.data.photographer_id)
+        || isSuperAdmin()
         || (
-          // Cliente pode atualizar apenas sua própria seleção, visualizações ou autocadastro permitido
+          // Cliente só pode atualizar sua seleção, autocadastro na galeria e contadores de visualização
+          // Nunca pode alterar preços, limites, fotos, marca d'água, download ou photographer_id
           request.resource.data.photographer_id == resource.data.photographer_id
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'selecoes_clientes',
+            'clientes_permitidos',
+            'views',
+            'views_diarias',
+            'ultima_visualizacao_data',
+            'status',
+            'pagamento_extras_confirmado',
+            'transacao_pix'
+          ])
         );
-      allow delete: if isOwner(resource.data.photographer_id);
+      allow delete: if isOwner(resource.data.photographer_id) || isSuperAdmin();
 
       // Subcoleção de lotes de fotos (photoChunks)
       match /{subcollection}/{docId} {

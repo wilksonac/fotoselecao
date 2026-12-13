@@ -61,25 +61,48 @@ export async function verifyFirebaseAdmin(req) {
   }
 }
 
-export function isAllowedOrigin(req) {
-  const origin = String((req.headers && req.headers.origin) || "").trim().toLowerCase();
-  const referer = String((req.headers && req.headers.referer) || "").trim().toLowerCase();
-  const check = origin || referer;
-  if (!check) return true;
+function extractHostname(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
 
-  const customOrigins = String(process.env.ALLOWED_ORIGINS || "")
+export function isAllowedOrigin(req) {
+  const origin = String((req.headers && req.headers.origin) || "").trim();
+  const referer = String((req.headers && req.headers.referer) || "").trim();
+  const secFetchSite = String((req.headers && req.headers["sec-fetch-site"]) || "").trim().toLowerCase();
+  const hasAuthHeader = Boolean(req.headers && (req.headers.authorization || req.headers.Authorization));
+  const check = origin || referer;
+
+  if (!check) {
+    // Permite requisições same-origin sem Origin ou chamadas autenticadas com Bearer token
+    return secFetchSite === "same-origin" || hasAuthHeader;
+  }
+
+  const hostname = extractHostname(check);
+  if (!hostname) return false;
+
+  const customHosts = String(process.env.ALLOWED_ORIGINS || "")
     .split(",")
-    .map((o) => o.trim().toLowerCase())
+    .map((entry) => {
+      const trimmed = entry.trim().toLowerCase();
+      if (!trimmed) return "";
+      return trimmed.includes("://") ? extractHostname(trimmed) : trimmed.replace(/^www\./, "");
+    })
     .filter(Boolean);
 
-  if (customOrigins.some((allowed) => check.startsWith(allowed))) {
+  if (customHosts.some((allowed) => hostname === allowed || hostname === `www.${allowed}`)) {
     return true;
   }
 
   return (
-    check.includes(".vercel.app") ||
-    check.startsWith("http://localhost:") ||
-    check.startsWith("http://127.0.0.1:")
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "fotoselecao.com.br" ||
+    hostname === "www.fotoselecao.com.br" ||
+    /^fotoselecao(-[a-z0-9-]+)?\.vercel\.app$/.test(hostname)
   );
 }
 
