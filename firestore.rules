@@ -41,6 +41,8 @@ service cloud.firestore {
             'courtesy_plan',
             'courtesy_until',
             'courtesy_note',
+            'courtesy_face_limit',
+            'courtesy_face_used',
             'plan_expires_at',
             'account_status',
             'mercado_pago_token'
@@ -58,9 +60,17 @@ service cloud.firestore {
             'courtesy_plan',
             'courtesy_until',
             'courtesy_note',
+            'courtesy_face_limit',
             'plan_expires_at',
             'last_auto_pix_id'
           ])
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['courtesy_face_used'])
+            || (
+              request.resource.data.courtesy_face_used is int
+              && request.resource.data.courtesy_face_used >= resource.data.get('courtesy_face_used', 0)
+            )
+          )
           && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['photo_credits_balance', 'photo_credits_used'])
             || (

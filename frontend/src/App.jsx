@@ -3384,8 +3384,16 @@ export default function App() {
     try {
       const faceMod = await import('./lib/faceRecognition');
       const existing = await faceMod.loadIndexedFaceMeta(db, eventId);
+      const newlyAddedCount = Object.keys(newCountsMap).filter((pid) => existing[pid] === undefined).length;
       const merged = { ...existing, ...newCountsMap };
       await faceMod.saveIndexedFaceMeta(db, eventId, merged);
+
+      if (newlyAddedCount > 0 && effectivePlan.courtesyFaceLimit !== null && currentUser?.uid) {
+        updateDoc(doc(db, 'photographers', currentUser.uid), {
+          courtesy_face_used: increment(newlyAddedCount),
+          updated_at: new Date().toISOString()
+        }).catch((err) => console.warn('[FACE COURTESY] Erro ao contabilizar cota facial:', err));
+      }
     } catch (err) {
       console.warn('[FACE AWS] Erro ao salvar resumo de indexação do upload:', err);
     }
@@ -3420,19 +3428,40 @@ export default function App() {
 
     let processed = Object.keys(existingMap).filter((pid) => activePhotos.some((p) => p.id === pid)).length;
     let facesFound = Object.values(existingMap).reduce((acc, count) => acc + (Number(count) || 0), 0);
-    const pendingPhotos = activePhotos.filter((p) => existingMap[p.id] === undefined);
+    let pendingPhotos = activePhotos.filter((p) => existingMap[p.id] === undefined);
+    let courtesyCapReached = false;
+
+    // Respeita limite de fotos para Reconhecimento Facial configurado na cortesia pelo Super Admin
+    if (effectivePlan.courtesyFaceLimit !== null) {
+      const remainingFaceQuota = effectivePlan.courtesyFaceRemaining ?? 0;
+      if (remainingFaceQuota <= 0 && pendingPhotos.length > 0) {
+        throw new Error(
+          `Limite de ${effectivePlan.courtesyFaceLimit} fotos para Reconhecimento Facial da sua cortesia atingido. Faça upgrade para o plano Studio/Master ou fale com o suporte para liberar mais fotos.`
+        );
+      }
+      if (pendingPhotos.length > remainingFaceQuota) {
+        pendingPhotos = pendingPhotos.slice(0, remainingFaceQuota);
+        courtesyCapReached = true;
+      }
+    }
 
     if (onProgress) {
       onProgress({
         processed,
         total,
         facesFound,
-        statusText: pendingPhotos.length === 0 ? 'Todas as fotos já estão indexadas na AWS!' : `Indexando ${pendingPhotos.length} fotos via AWS Rekognition...`
+        statusText:
+          pendingPhotos.length === 0
+            ? 'Todas as fotos já estão indexadas na AWS!'
+            : courtesyCapReached
+            ? `Indexando ${pendingPhotos.length} fotos (limite restante da cortesia)...`
+            : `Indexando ${pendingPhotos.length} fotos via AWS Rekognition...`
       });
     }
 
     const updatedMap = { ...existingMap };
     let unsavedCount = 0;
+    let newlyIndexedCount = 0;
     let cancelled = false;
     let nextIdx = 0;
     let fatalError = null;
@@ -3449,6 +3478,7 @@ export default function App() {
           const res = await faceMod.indexPhotoFaceAws(eventId, photo.id, photo.url_storage, { maxDim: 1600 });
           updatedMap[photo.id] = res.facesCount;
           facesFound += res.facesCount;
+          newlyIndexedCount += 1;
         } catch (err) {
           if (err?.code === 'AWS_NOT_CONFIGURED' || err?.status === 403 || err?.status === 401) {
             fatalError = err;
@@ -3483,11 +3513,18 @@ export default function App() {
       await faceMod.saveIndexedFaceMeta(db, eventId, updatedMap);
     }
 
+    if (newlyIndexedCount > 0 && effectivePlan.courtesyFaceLimit !== null && currentUser?.uid) {
+      updateDoc(doc(db, 'photographers', currentUser.uid), {
+        courtesy_face_used: increment(newlyIndexedCount),
+        updated_at: new Date().toISOString()
+      }).catch((err) => console.warn('[FACE COURTESY] Erro ao atualizar contador facial:', err));
+    }
+
     if (fatalError) {
       throw fatalError;
     }
 
-    return { indexed: processed, total, facesFound, cancelled };
+    return { indexed: processed, total, facesFound, cancelled, courtesyCapReached };
   };
 
   // Limpar índice facial de uma galeria (LGPD)
@@ -4989,6 +5026,8 @@ export default function App() {
                 billingMode={effectivePlan.billingMode}
                 creditsBalance={effectivePlan.creditsBalance}
                 allowFaceRecognition={Boolean(effectivePlan.features.faceRecognition)}
+                faceIndexLimit={effectivePlan.courtesyFaceLimit}
+                faceIndexRemaining={effectivePlan.courtesyFaceRemaining}
                 onCreateClient={handleAddCliente}
                 onAssignTurmaPhotosBatch={(payload) => handleAssignTurmaPhotosBatch(activeEvent.id, payload)}
                 onUploadSuccess={handleUploadSuccess}

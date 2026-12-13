@@ -161,6 +161,8 @@ export default function UploadQueue({
   billingMode = 'storage',
   creditsBalance = 0,
   allowFaceRecognition = true,
+  faceIndexLimit = null,
+  faceIndexRemaining = null,
   onCreateClient = null,
   onAssignTurmaPhotosBatch = null,
   onUploadSuccess,
@@ -172,6 +174,7 @@ export default function UploadQueue({
   const [useMock, setUseMock] = useState(false);
   const uploadedBytesSessionRef = useRef(0);
   const consumedCreditsSessionRef = useRef(0);
+  const indexedFacesSessionRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isCheckingDuplicates, setIsCheckingDuplicates] = useState(false);
 
@@ -553,11 +556,20 @@ const compressImage = (file, highQuality = false) => {
       }
 
       // Se reconhecimento facial estiver ligado e liberado no plano, indexa em paralelo ao upload
+      // (respeitando eventual limite de fotos na cortesia configurado pelo Super Admin)
       let facePromise = Promise.resolve(null);
-      if (allowFaceRecognition && item.indexFaces && onSaveFaceDescriptors && eventId) {
+      const hasFaceQuota =
+        faceIndexRemaining === null || indexedFacesSessionRef.current < faceIndexRemaining;
+      if (allowFaceRecognition && item.indexFaces && hasFaceQuota && onSaveFaceDescriptors && eventId) {
+        if (faceIndexRemaining !== null) {
+          indexedFacesSessionRef.current += 1;
+        }
         facePromise = import('../lib/faceRecognition')
           .then((faceMod) => faceMod.indexPhotoFaceAws(eventId, item.id, item.file || fileToUpload, { maxDim: 1600 }))
           .catch((err) => {
+            if (faceIndexRemaining !== null) {
+              indexedFacesSessionRef.current = Math.max(0, indexedFacesSessionRef.current - 1);
+            }
             console.warn(`[FACE AWS] Falha isolada ao indexar ${item.name} (upload continua normal):`, err);
             return null;
           });
@@ -1315,12 +1327,20 @@ const compressImage = (file, highQuality = false) => {
                     </span>
                   </label>
                   <span className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
-                    batchFaceIndex
+                    faceIndexRemaining !== null && faceIndexRemaining <= 0
+                      ? 'bg-red-50 border-red-200 text-red-700'
+                      : batchFaceIndex
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                       : 'bg-white border-stone-200 text-stone-500'
                   }`}>
-                    {batchFaceIndex
-                      ? 'Ativo: detecta rostos no PC (custo R$ 0,00)'
+                    {faceIndexRemaining !== null
+                      ? faceIndexRemaining <= 0
+                        ? `Limite da cortesia atingido (${faceIndexLimit} fotos)`
+                        : batchFaceIndex
+                        ? `Ativo (AWS): ${faceIndexRemaining} de ${faceIndexLimit} fotos restantes na cortesia`
+                        : `Cortesia: ${faceIndexRemaining} de ${faceIndexLimit} fotos disponíveis`
+                      : batchFaceIndex
+                      ? 'Ativo: AWS Rekognition (Alta Precisão)'
                       : 'Desligado (você pode indexar depois na galeria)'}
                   </span>
                 </>

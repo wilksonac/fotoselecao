@@ -70,6 +70,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
   const [processingPaymentId, setProcessingPaymentId] = useState(null);
   const [courtesyPlanByUid, setCourtesyPlanByUid] = useState({});
   const [courtesyNoteByUid, setCourtesyNoteByUid] = useState({});
+  const [courtesyFaceLimitByUid, setCourtesyFaceLimitByUid] = useState({});
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
@@ -580,6 +581,11 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     if (!db || !days) return;
     const chosenPlan = courtesyPlanByUid[photographer.id] || photographer.courtesy_plan || 'pro';
     const note = String(courtesyNoteByUid[photographer.id] ?? photographer.courtesy_note ?? '').trim();
+    const rawFaceLimit = courtesyFaceLimitByUid[photographer.id] ?? photographer.courtesy_face_limit;
+    const parsedFaceLimit =
+      rawFaceLimit !== undefined && rawFaceLimit !== '' && rawFaceLimit !== null
+        ? Math.max(0, Math.floor(Number(rawFaceLimit) || 0))
+        : (chosenPlan === 'studio' || chosenPlan === 'master' ? 500 : 0);
     const baseTime =
       photographer.courtesy_until && new Date(photographer.courtesy_until).getTime() > Date.now()
         ? new Date(photographer.courtesy_until).getTime()
@@ -592,14 +598,41 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
         courtesy_plan: chosenPlan,
         courtesy_until: untilIso,
         courtesy_note: note,
+        courtesy_face_limit: parsedFaceLimit,
+        ...(photographer.courtesy_face_used === undefined ? { courtesy_face_used: 0 } : {}),
         updated_at: new Date().toISOString()
       });
+      const faceMsg = parsedFaceLimit > 0 ? ` (limite facial: ${parsedFaceLimit} fotos)` : '';
       showToast(
-        `🎁 Cortesia ${PLANS[chosenPlan]?.name || chosenPlan} concedida até ${new Date(untilIso).toLocaleDateString('pt-BR')}!`
+        `🎁 Cortesia ${PLANS[chosenPlan]?.name || chosenPlan} concedida até ${new Date(untilIso).toLocaleDateString('pt-BR')}${faceMsg}!`
       );
     } catch (err) {
       console.error('[SUPER ADMIN] Erro ao conceder cortesia:', err);
       showToast('Erro ao conceder cortesia. Publique as novas firestore.rules!', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleSaveCourtesyFaceLimit = async (photographer, resetUsed = false) => {
+    if (!db) return;
+    const rawVal = courtesyFaceLimitByUid[photographer.id] ?? photographer.courtesy_face_limit ?? '';
+    const parsedLimit = Math.max(0, Math.floor(Number(rawVal) || 0));
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        courtesy_face_limit: parsedLimit,
+        ...(resetUsed ? { courtesy_face_used: 0 } : {}),
+        updated_at: new Date().toISOString()
+      });
+      showToast(
+        resetUsed
+          ? `Contador facial zerado e limite definido para ${parsedLimit > 0 ? `${parsedLimit} fotos` : 'ilimitado'}.`
+          : `Limite de reconhecimento facial na cortesia atualizado para ${parsedLimit > 0 ? `${parsedLimit} fotos` : 'ilimitado'}.`
+      );
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao salvar limite facial:', err);
+      showToast('Erro ao atualizar limite facial da cortesia.', 'error');
     } finally {
       setSavingUid(null);
     }
@@ -1327,6 +1360,52 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                             +{days} dias
                           </button>
                         ))}
+                      </div>
+
+                      {/* Limite de Fotos no Reconhecimento Facial durante a Cortesia */}
+                      <div className="pt-2.5 border-t border-purple-200/70 flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] text-purple-900">
+                          <strong>🤳 Limite Facial na Cortesia:</strong>{' '}
+                          {effective.courtesyFaceLimit !== null ? (
+                            <span>
+                              <strong>{effective.courtesyFaceUsed}</strong> / {effective.courtesyFaceLimit} fotos indexadas
+                              ({effective.courtesyFaceRemaining} restantes)
+                            </span>
+                          ) : (
+                            <span className="text-purple-700">Sem limite extra (0 = ilimitado)</span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="number"
+                            min="0"
+                            step="50"
+                            value={courtesyFaceLimitByUid[p.id] ?? p.courtesy_face_limit ?? ''}
+                            onChange={(e) =>
+                              setCourtesyFaceLimitByUid((prev) => ({ ...prev, [p.id]: e.target.value }))
+                            }
+                            placeholder="Ex: 500 fotos (0=livre)"
+                            className="w-40 px-2.5 py-1 rounded-lg border border-purple-300 bg-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleSaveCourtesyFaceLimit(p, false)}
+                            className="px-2.5 py-1 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-semibold"
+                          >
+                            Salvar Limite
+                          </button>
+                          {(Number(p.courtesy_face_used) || 0) > 0 && (
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleSaveCourtesyFaceLimit(p, true)}
+                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-purple-100 border border-purple-300 text-purple-900 text-[11px] font-semibold"
+                            >
+                              Zerar Uso
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 

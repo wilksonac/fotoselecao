@@ -318,10 +318,21 @@ export function getPhotographerPlan(profile, dynamicPlansMap = null) {
       ? 999
       : base.maxActiveGalleries;
 
+  const courtesyFaceLimit =
+    courtesy.active && Number(profile?.courtesy_face_limit) > 0
+      ? Math.floor(Number(profile.courtesy_face_limit))
+      : null;
+  const courtesyFaceUsed = Math.max(0, Math.floor(Number(profile?.courtesy_face_used) || 0));
+  const courtesyFaceRemaining =
+    courtesyFaceLimit !== null ? Math.max(0, courtesyFaceLimit - courtesyFaceUsed) : null;
+
   return {
     ...base,
     storedPlanId,
     courtesy,
+    courtesyFaceLimit,
+    courtesyFaceUsed,
+    courtesyFaceRemaining,
     billingMode,
     creditsBalance: getPhotographerCreditsBalance(profile),
     creditsUsed: Math.max(0, Math.floor(Number(profile?.photo_credits_used) || 0)),
