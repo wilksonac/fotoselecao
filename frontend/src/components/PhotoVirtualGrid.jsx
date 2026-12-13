@@ -583,36 +583,6 @@ export default function PhotoVirtualGrid({
   const [lightboxFullLoadedId, setLightboxFullLoadedId] = useState(null);
   const preloadedImagesRef = useRef(new Map());
 
-  // Pré-carrega e decodifica em memória as próximas 3 e anteriores 2 fotos em alta resolução
-  // para que a troca no Lightbox (clique, seta ou swipe) seja instantânea (0ms)
-  useEffect(() => {
-    if (activeLightboxIndex === null || !visiblePhotos.length) return;
-    const offsets = [1, 2, 3, -1, -2];
-    const cache = preloadedImagesRef.current;
-
-    offsets.forEach((offset) => {
-      const idx = activeLightboxIndex + offset;
-      if (idx < 0 || idx >= visiblePhotos.length) return;
-      const target = visiblePhotos[idx];
-      const url = target?.url_storage;
-      if (!url || cache.has(url)) return;
-
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      if (typeof img.decode === 'function') {
-        img.decode().catch(() => {});
-      }
-      cache.set(url, img);
-
-      // Limita cache em memória a 30 imagens para não pesar no celular
-      if (cache.size > 30) {
-        const firstKey = cache.keys().next().value;
-        if (firstKey) cache.delete(firstKey);
-      }
-    });
-  }, [activeLightboxIndex, visiblePhotos]);
-
   const handleLightboxTouchStart = (e) => {
     if (!e.touches || e.touches.length !== 1) return;
     lightboxTouchRef.current = {
@@ -1337,6 +1307,36 @@ export default function PhotoVirtualGrid({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeLightboxIndex, visiblePhotos.length]);
+
+  // Pré-carrega e decodifica em memória as próximas 3 e anteriores 2 fotos em alta resolução
+  // para que a troca no Lightbox (clique, seta ou swipe) seja instantânea (0ms)
+  useEffect(() => {
+    if (activeLightboxIndex === null || !visiblePhotos.length) return;
+    const offsets = [1, 2, 3, -1, -2];
+    const cache = preloadedImagesRef.current;
+
+    offsets.forEach((offset) => {
+      const idx = activeLightboxIndex + offset;
+      if (idx < 0 || idx >= visiblePhotos.length) return;
+      const target = visiblePhotos[idx];
+      const url = target?.url_storage;
+      if (!url || cache.has(url)) return;
+
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {});
+      }
+      cache.set(url, img);
+
+      // Limita cache em memória a 30 imagens para não pesar no celular
+      if (cache.size > 30) {
+        const firstKey = cache.keys().next().value;
+        if (firstKey) cache.delete(firstKey);
+      }
+    });
+  }, [activeLightboxIndex, visiblePhotos]);
 
   const itemData = useMemo(() => ({
     photos: visiblePhotos,
