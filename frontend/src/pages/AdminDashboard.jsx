@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import SearchableClientSelect from '../components/SearchableClientSelect';
+import WhatsAppOfficialSettingsCard from '../components/WhatsAppOfficialSettingsCard';
+import { isOfficialWhatsAppReady, sendOfficialGalleryLink } from '../lib/whatsappApi';
 const PaymentReport = lazy(() => import('../components/PaymentReport'));
 const ActivityHistory = lazy(() => import('../components/ActivityHistory'));
 const HdArchiveSearch = lazy(() => import('../components/HdArchiveSearch'));
@@ -5764,6 +5766,13 @@ export default function AdminDashboard({
               </button>
             </div>
           </div>
+
+          {/* Card: Configuração WhatsApp API Oficial (Meta Cloud API) */}
+          <WhatsAppOfficialSettingsCard
+            contatoForm={contatoForm}
+            setContatoForm={setContatoForm}
+            onSaveContato={onSaveContato}
+          />
         </div>
       )}
 
@@ -6644,14 +6653,42 @@ export default function AdminDashboard({
                       );
                     }
                     
+                    const canUseOfficial = isOfficialWhatsAppReady(contatoForm);
                     return (
-                      <button
-                        type="button"
-                        onClick={() => openWhatsAppSmart({ phone: client.telefone, text: shareForm.customMessage })}
-                        className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold uppercase tracking-widest shadow transition-colors flex items-center justify-center gap-1.5 text-center cursor-pointer"
-                      >
-                        <span>💬 Enviar WhatsApp</span>
-                      </button>
+                      <div className="flex-1 flex gap-2">
+                        {canUseOfficial && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const urlMatch = String(shareForm.customMessage || '').match(/https?:\/\/\S+/);
+                                const galleryUrl = urlMatch ? urlMatch[0] : 'https://wilksonfotografias.com.br';
+                                await sendOfficialGalleryLink({
+                                  contato: contatoForm,
+                                  to: client.telefone,
+                                  clientName: client.nome,
+                                  galleryTitle: sharingEvent?.titulo || 'Galeria de Fotos',
+                                  galleryUrl,
+                                });
+                                alert(`✅ Convite enviado via WhatsApp API Oficial para ${client.nome}!`);
+                              } catch (err) {
+                                alert(`⚠️ Erro ao enviar pela API Oficial: ${err.message}`);
+                              }
+                            }}
+                            className="flex-1 py-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded text-xs font-bold uppercase tracking-widest shadow transition-colors flex items-center justify-center gap-1.5 text-center cursor-pointer"
+                            title="Disparar diretamente pela API Oficial da Meta sem abrir WhatsApp Web"
+                          >
+                            <span>⚡ API Oficial</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openWhatsAppSmart({ phone: client.telefone, text: shareForm.customMessage })}
+                          className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold uppercase tracking-widest shadow transition-colors flex items-center justify-center gap-1.5 text-center cursor-pointer"
+                        >
+                          <span>💬 Enviar WhatsApp</span>
+                        </button>
+                      </div>
                     );
                   })()}
                 </div>

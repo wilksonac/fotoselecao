@@ -3,6 +3,7 @@ const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const UploadQueue = lazy(() => import('./components/UploadQueue'));
 const PhotoVirtualGrid = lazy(() => import('./components/PhotoVirtualGrid'));
 import { sendClientCredentialsEmail, sendSelectionFinalizedEmails } from './lib/brevo';
+import { notifyOfficialWhatsAppEvent } from './lib/whatsappApi';
 import { logActivity, deleteActivityLog, ACTIVITY_TYPES } from './lib/activityLog';
 import { db, auth, storage } from './lib/firebase';
 import {
@@ -1648,6 +1649,15 @@ export default function App() {
             }).then((res) => {
               console.log(`[EMAIL] Notificações de finalização enviadas para ${client.email}`);
             });
+
+            notifyOfficialWhatsAppEvent({
+              contato,
+              eventType: 'selection_finalized',
+              clientPhone: client.telefone,
+              clientName: client.nome,
+              galleryTitle: targetEvent.titulo,
+              selectedCount,
+            });
           }
         })
         .catch((err) => console.error("[FIREBASE] Erro ao finalizar seleção:", err));
@@ -1690,6 +1700,15 @@ export default function App() {
           galleryTitle: targetEvent.titulo,
           selectedCount: selectedCount,
           totalCount: totalCount
+        });
+
+        notifyOfficialWhatsAppEvent({
+          contato,
+          eventType: 'selection_finalized',
+          clientPhone: client.telefone,
+          clientName: client.nome,
+          galleryTitle: targetEvent.titulo,
+          selectedCount,
         });
       }
     }
@@ -2449,6 +2468,14 @@ export default function App() {
       message: `${cliObj?.nome || 'Cliente'} pagou fotos extras via PIX${amountStr ? ` (${amountStr})` : ''} na galeria ${evtObj?.titulo || ''}`,
       details: paymentData?.paymentId ? `PIX ID: ${paymentData.paymentId}` : 'Mercado Pago PIX aprovado',
       meta: { amount: amountVal, paymentId: paymentData?.paymentId || null }
+    });
+    notifyOfficialWhatsAppEvent({
+      contato,
+      eventType: 'pix_approved',
+      clientPhone: cliObj?.telefone || '',
+      clientName: cliObj?.nome || 'Cliente',
+      galleryTitle: evtObj?.titulo || 'Galeria',
+      amountLabel: amountStr || 'PIX aprovado',
     });
     const curSelObj = clientId && evtObj?.selecoes_clientes ? evtObj.selecoes_clientes[clientId] : null;
     const curSelectedCount = (curSelObj?.fotos_selecionadas || []).length;
