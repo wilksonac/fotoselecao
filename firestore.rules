@@ -20,9 +20,23 @@ service cloud.firestore {
     // Escrita restrita ao próprio fotógrafo (sem poder alterar seu próprio plano/status) ou ao Super Admin.
     match /photographers/{uid} {
       allow read: if true;
-      allow create: if isOwner(uid)
-        && (!('plan' in request.resource.data) || request.resource.data.plan == 'starter' || isSuperAdmin())
-        && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 200 || isSuperAdmin());
+      allow create: if isSuperAdmin()
+        || (
+          isOwner(uid)
+          && (!('plan' in request.resource.data) || request.resource.data.plan == 'starter')
+          && (!('billing_mode' in request.resource.data) || request.resource.data.billing_mode == 'storage')
+          && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 200)
+          && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes <= 524288000)
+          && !request.resource.data.keys().hasAny([
+            'plan_overrides',
+            'courtesy_plan',
+            'courtesy_until',
+            'courtesy_note',
+            'plan_expires_at',
+            'account_status',
+            'mercado_pago_token'
+          ])
+        );
       allow update: if isSuperAdmin()
         || (
           isOwner(uid)

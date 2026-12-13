@@ -801,7 +801,7 @@ export default function PaymentReport({
                 onClick={async () => {
                   const cleanedToken = (contatoForm.mercado_pago_token || '').trim();
                   try {
-                    localStorage.setItem('mercado_pago_token', cleanedToken);
+                    localStorage.removeItem('mercado_pago_token');
                     localStorage.setItem('mercado_pago_ativo', JSON.stringify(contatoForm.mercado_pago_ativo !== false));
                   } catch (e) {}
 
