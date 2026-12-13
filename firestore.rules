@@ -28,11 +28,11 @@ service cloud.firestore {
             (
               (!('billing_mode' in request.resource.data) || request.resource.data.billing_mode == 'storage')
               && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance == 0)
-              && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes <= 209715200)
+              && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes <= 1073741824)
             )
             || (
               request.resource.data.billing_mode == 'credits'
-              && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 300)
+              && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 5000)
               && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes == 0)
             )
           )
@@ -130,9 +130,12 @@ service cloud.firestore {
       allow create: if true; // Permite registrar acessos e finalizações do cliente
       allow delete: if isOwner(resource.data.photographer_id);
     }
-    // Configurações de cobrança do SaaS (Chave PIX, titular, WhatsApp do dono)
+    // Configurações do SaaS:
+    // - `platform` (textos da home, planos, pacotes de créditos, contatos) é legível publicamente.
+    // - `billing` (Chave PIX / recebimento) é legível apenas por usuários autenticados.
+    // - Escrita restrita exclusivamente ao Super Admin.
     match /saas_settings/{docId} {
-      allow read: if isSignedIn();
+      allow read: if docId == 'platform' || isSignedIn();
       allow write: if isSuperAdmin();
     }
 

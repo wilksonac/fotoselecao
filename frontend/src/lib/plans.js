@@ -287,18 +287,20 @@ export function getCourtesyStatus(profile) {
  * - Se houver cortesia ativa (`courtesy_until > agora`), eleva automaticamente para o `courtesy_plan`.
  * - No modo `credits` (padrão Selpics), recursos do plano Pro e galerias ilimitadas ficam liberados automaticamente.
  */
-export function getPhotographerPlan(profile) {
+export function getPhotographerPlan(profile, dynamicPlansMap = null) {
+  const catalog = dynamicPlansMap && typeof dynamicPlansMap === 'object' ? dynamicPlansMap : PLANS;
   const courtesy = getCourtesyStatus(profile);
   const billingMode = getPhotographerBillingMode(profile);
-  const storedPlanId = profile?.plan && PLANS[profile.plan] ? profile.plan : 'starter';
-  const planId = courtesy.active && courtesy.planId ? courtesy.planId : storedPlanId;
-  const base = PLANS[planId];
+  const storedPlanId = profile?.plan && catalog[profile.plan] ? profile.plan : 'starter';
+  const planId = courtesy.active && courtesy.planId && catalog[courtesy.planId] ? courtesy.planId : storedPlanId;
+  const base = catalog[planId] || PLANS[planId] || PLANS.starter;
   const overrides = profile?.plan_overrides || {};
   const featureOverrides = overrides.features || {};
 
   const isCreditsOnly = billingMode === 'credits' && !courtesy.active;
+  const proCatalog = catalog.pro || PLANS.pro;
   const baseFeatures = isCreditsOnly && planId === 'starter'
-    ? PLANS.pro.features
+    ? proCatalog.features
     : base.features;
 
   const storageLimitBytes = courtesy.active
@@ -368,13 +370,20 @@ export function createDefaultPhotographerProfile({
   whatsapp = '',
   plan = 'starter',
   billingMode = 'storage',
-  requiresEmailVerification = false
+  requiresEmailVerification = false,
+  welcomeBonusCredits = WELCOME_BONUS_CREDITS,
+  starterStorageLimitBytes = null
 }) {
   const resolvedStudio = (studioName || displayName || 'Meu Estúdio Fotográfico').trim();
   const resolvedPlan = PLANS[plan] ? plan : 'starter';
   const resolvedMode = billingMode === 'credits' ? 'credits' : 'storage';
-  const initialCredits = resolvedMode === 'credits' ? WELCOME_BONUS_CREDITS : 0;
-  const initialStorageLimit = resolvedMode === 'storage' ? PLANS[resolvedPlan].storageLimitBytes : 0;
+  const safeWelcomeCredits = Math.max(0, Math.floor(Number(welcomeBonusCredits) || 0));
+  const resolvedStorageLimit =
+    typeof starterStorageLimitBytes === 'number' && starterStorageLimitBytes >= 0
+      ? starterStorageLimitBytes
+      : PLANS[resolvedPlan].storageLimitBytes;
+  const initialCredits = resolvedMode === 'credits' ? safeWelcomeCredits : 0;
+  const initialStorageLimit = resolvedMode === 'storage' ? resolvedStorageLimit : 0;
   return {
     uid,
     email: String(email || '').trim().toLowerCase(),

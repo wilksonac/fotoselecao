@@ -28,6 +28,8 @@ const BRAND_PRESETS = [
 export default function PhotographerProfileModal({
   profile,
   storageUsedBytes = 0,
+  dynamicPlanList = PLAN_LIST,
+  dynamicCreditPacks = CREDIT_PACKS,
   onSaveProfile,
   onClose
 }) {
@@ -810,7 +812,7 @@ export default function PhotographerProfileModal({
                 Planos Mensais (Espaço na Nuvem)
               </h4>
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {PLAN_LIST.map((p) => {
+                {(dynamicPlanList || PLAN_LIST).map((p) => {
                   const isCurrent = effectivePlan.billingMode !== 'credits' && p.id === effectivePlan.id && !effectivePlan.courtesy?.active;
                   return (
                     <div
@@ -868,7 +870,7 @@ export default function PhotographerProfileModal({
                 Cada foto enviada consome 1 crédito definitivo (ideal para uso avulso ou combinado com seu plano mensal).
               </p>
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {CREDIT_PACKS.map((pack) => (
+                {(dynamicCreditPacks || CREDIT_PACKS).map((pack) => (
                   <div
                     key={pack.id}
                     className="p-3.5 rounded-2xl border border-amber-200/80 bg-amber-50/40 text-xs flex flex-col justify-between"

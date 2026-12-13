@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot, setDoc, updateDoc, deleteField, increment } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import SuperAdminPlatformConfigTab from './SuperAdminPlatformConfigTab';
 import {
   PLANS,
   PLAN_LIST,
@@ -736,7 +737,27 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
         >
           💳 Recebimento & Chave PIX
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveAdminTab('platform')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeAdminTab === 'platform'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+          }`}
+        >
+          ⚙️ Configurar Site & Planos
+        </button>
       </div>
+
+      {/* TAB: Configuração Dinâmica do Site & Planos */}
+      {activeAdminTab === 'platform' && (
+        <SuperAdminPlatformConfigTab
+          currentUser={currentUser}
+          showToast={showToast}
+        />
+      )}
 
       {/* TAB: Recebimento & Chave PIX */}
       {activeAdminTab === 'billing' && (

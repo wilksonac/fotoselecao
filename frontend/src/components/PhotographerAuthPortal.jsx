@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { PLAN_LIST, PLANS, CREDIT_PACKS, WELCOME_BONUS_CREDITS } from '../lib/plans';
+import React, { useState, useRef, useMemo } from 'react';
+import { resolveDynamicCatalog } from '../lib/platformConfig';
 
 const DEMO_PHOTOS = [
   {
@@ -124,9 +124,17 @@ export default function PhotographerAuthPortal({
   onRegister,
   onResetPassword,
   onOpenClientGalleryToken,
+  platformConfig = null,
   authError = '',
   isSubmitting = false
 }) {
+  const catalog = useMemo(() => resolveDynamicCatalog(platformConfig), [platformConfig]);
+  const { site, plansMap, planList, creditPacks, welcomeBonusCredits } = catalog;
+  const starterPlan = plansMap.starter;
+  const allowMonthly = site.showMonthlyPlans !== false;
+  const allowCredits = site.showCreditPacks !== false;
+  const allowRegistration = site.allowRegistration !== false;
+
   const authCardRef = useRef(null);
   const [mode, setMode] = useState('login'); // 'login' | 'register' | 'reset' | 'client-code'
   const [email, setEmail] = useState('');
@@ -135,7 +143,7 @@ export default function PhotographerAuthPortal({
   const [nome, setNome] = useState('');
   const [studioName, setStudioName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
-  const [selectedBillingMode, setSelectedBillingMode] = useState('storage'); // 'storage' (Mensal) | 'credits' (Por Créditos)
+  const [selectedBillingMode, setSelectedBillingMode] = useState(allowMonthly ? 'storage' : 'credits');
   const [galleryCode, setGalleryCode] = useState('');
   const [localError, setLocalError] = useState('');
   const [resetMessage, setResetMessage] = useState('');
@@ -145,7 +153,7 @@ export default function PhotographerAuthPortal({
   const [demoFinalized, setDemoFinalized] = useState(false);
 
   // Toggle da seção de preços: 'monthly' (Alboom) | 'credits' (Selpics)
-  const [pricingTab, setPricingTab] = useState('monthly');
+  const [pricingTab, setPricingTab] = useState(allowMonthly ? 'monthly' : 'credits');
 
   // Estados do Fale Conosco (envio direto via WhatsApp)
   const [contactName, setContactName] = useState('');
@@ -153,9 +161,9 @@ export default function PhotographerAuthPortal({
   const [contactMessage, setContactMessage] = useState('');
   const [contactSent, setContactSent] = useState(false);
 
-  const SUPPORT_EMAIL = 'wilkson@gmail.com';
-  const SUPPORT_PHONE_DISPLAY = '(99) 99111-1456';
-  const SUPPORT_WHATSAPP_DIGITS = '5599991111456';
+  const SUPPORT_EMAIL = site.supportEmail || 'wilkson@gmail.com';
+  const SUPPORT_PHONE_DISPLAY = site.supportPhoneDisplay || '(99) 99111-1456';
+  const SUPPORT_WHATSAPP_DIGITS = site.supportWhatsappDigits || '5599991111456';
 
   const handleContactSubmit = (e) => {
     e.preventDefault();
@@ -269,6 +277,13 @@ export default function PhotographerAuthPortal({
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-stone-800 flex flex-col selection:bg-amber-200 selection:text-stone-950">
+      {/* Banner de Aviso / Promoção Dinâmico (opcional) */}
+      {site.announcementBanner && (
+        <div className="bg-amber-500 text-stone-950 text-center text-xs font-semibold py-2 px-4">
+          {site.announcementBanner}
+        </div>
+      )}
+
       {/* Header Editorial Translúcido */}
       <header className="sticky top-0 z-40 bg-stone-950/85 backdrop-blur-xl border-b border-white/10 text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -277,14 +292,14 @@ export default function PhotographerAuthPortal({
             className="flex items-center gap-2.5 group focus:outline-none"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-stone-950 flex items-center justify-center font-serif text-lg font-bold shadow-md shadow-amber-500/20 group-hover:scale-105 transition-transform">
-              FS
+              {(site.brandName || 'FS').slice(0, 2).toUpperCase()}
             </div>
             <div>
               <span className="font-serif text-xl font-semibold tracking-wider text-white block leading-none">
-                FOTOSELECAO
+                {site.brandName || 'FOTOSELECAO'}
               </span>
               <span className="text-[9px] uppercase tracking-[0.24em] text-amber-300/80 block mt-0.5">
-                Prova & Seleção
+                {site.brandSubtitle || 'Prova & Seleção'}
               </span>
             </div>
           </a>
@@ -351,19 +366,21 @@ export default function PhotographerAuthPortal({
             <div className="lg:col-span-7 space-y-7">
               <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-amber-200 text-xs font-medium">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span>Comece grátis: escolha Plano Mensal ({PLANS.starter.storageLabel}) ou Créditos ({WELCOME_BONUS_CREDITS} fotos)</span>
+                <span>
+                  {allowMonthly && allowCredits
+                    ? `Comece grátis: escolha Plano Mensal (${starterPlan.storageLabel}) ou Créditos (${welcomeBonusCredits} fotos)`
+                    : allowCredits
+                    ? `Comece grátis com ${welcomeBonusCredits} créditos de boas-vindas`
+                    : `Comece grátis no Plano Mensal (${starterPlan.storageLabel})`}
+                </span>
               </div>
 
               <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.75rem] font-normal text-white leading-[1.06] tracking-tight">
-                A vitrine que suas fotos merecem e{' '}
-                <span className="italic text-amber-300">vende extras</span> no piloto automático.
+                {site.heroTitle}
               </h1>
 
               <p className="text-stone-300 text-base sm:text-lg max-w-xl leading-relaxed font-light">
-                Entregue galerias de seleção com a sua marca, envio em 1 clique pelo WhatsApp,
-                cobrança automática via Pix e recursos profissionais como{' '}
-                <strong className="text-white font-medium">Modo Turma</strong> e{' '}
-                <strong className="text-white font-medium">Busca por Selfie</strong>.
+                {site.heroSubtitle}
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -515,7 +532,16 @@ export default function PhotographerAuthPortal({
                   </form>
                 )}
 
-                {mode === 'register' && (
+                {mode === 'register' && !allowRegistration && (
+                  <div className="py-6 text-center space-y-3">
+                    <h2 className="text-xl font-serif font-semibold text-stone-900">Cadastros temporariamente pausados</h2>
+                    <p className="text-xs text-stone-500">
+                      Entre em contato pelo WhatsApp ({SUPPORT_PHONE_DISPLAY}) para solicitar seu acesso.
+                    </p>
+                  </div>
+                )}
+
+                {mode === 'register' && allowRegistration && (
                   <form onSubmit={handleSubmit} className="space-y-3">
                     <div>
                       <h2 className="text-2xl font-serif font-semibold text-stone-900">Crie sua conta de fotógrafo</h2>
@@ -620,7 +646,7 @@ export default function PhotographerAuthPortal({
                             </span>
                           </div>
                           <div className={`text-[10px] mt-1 leading-snug ${selectedBillingMode === 'storage' ? 'text-amber-300' : 'text-stone-500'}`}>
-                            Starter Grátis • {PLANS.starter.storageLabel} na nuvem
+                            Starter Grátis • {starterPlan.storageLabel} na nuvem
                           </div>
                         </button>
 
@@ -640,14 +666,14 @@ export default function PhotographerAuthPortal({
                             </span>
                           </div>
                           <div className={`text-[10px] mt-1 leading-snug ${selectedBillingMode === 'credits' ? 'text-amber-300' : 'text-stone-500'}`}>
-                            Sem mensalidade • {WELCOME_BONUS_CREDITS} créditos grátis
+                            Sem mensalidade • {welcomeBonusCredits} créditos grátis
                           </div>
                         </button>
                       </div>
                       <p className="text-[11px] text-stone-400 mt-1.5">
                         {selectedBillingMode === 'storage'
-                          ? `Você começa com ${PLANS.starter.storageLabel} grátis na nuvem (sem créditos) e pode subir para Pro, Studio ou Master quando quiser.`
-                          : `Você começa com ${WELCOME_BONUS_CREDITS} créditos grátis (1 foto = 1 crédito, sem mensalidade) e recarrega quando precisar.`}
+                          ? `Você começa com ${starterPlan.storageLabel} grátis na nuvem (sem créditos) e pode subir para Pro, Studio ou Master quando quiser.`
+                          : `Você começa com ${welcomeBonusCredits} créditos grátis (1 foto = 1 crédito, sem mensalidade) e recarrega quando precisar.`}
                       </p>
                     </div>
 
@@ -760,6 +786,7 @@ export default function PhotographerAuthPortal({
       </section>
 
       {/* DEMONSTRAÇÃO INTERATIVA DA GALERIA (ESTILO ALBOOM PROOF / PIC-TIME) */}
+      {site.showDemoSection !== false && (
       <section id="demo" className="py-16 lg:py-24 px-4 sm:px-6 max-w-7xl mx-auto w-full">
         <div className="text-center max-w-2xl mx-auto mb-12">
           <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-amber-700">
@@ -913,6 +940,7 @@ export default function PhotographerAuthPortal({
           </div>
         </div>
       </section>
+      )}
 
       {/* NICHOS DE FOTOGRAFIA (CARDS EDITORIAIS COM IMAGENS) */}
       <section id="nichos" className="py-16 lg:py-24 bg-white border-y border-stone-200/70">
@@ -1051,6 +1079,7 @@ export default function PhotographerAuthPortal({
           </p>
 
           {/* Toggle Planos Mensais vs Créditos */}
+          {allowMonthly && allowCredits && (
           <div className="inline-flex p-1.5 rounded-2xl bg-stone-200/70 border border-stone-200 mt-7">
             <button
               type="button"
@@ -1075,11 +1104,12 @@ export default function PhotographerAuthPortal({
               Créditos Avulsos (Sem Mensalidade)
             </button>
           </div>
+          )}
         </div>
 
-        {pricingTab === 'monthly' ? (
+        {(pricingTab === 'monthly' && allowMonthly) || !allowCredits ? (
           <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
-            {PLAN_LIST.map((plan) => {
+            {planList.map((plan) => {
               const isHighlighted = plan.id === 'pro';
               return (
                 <div
@@ -1140,7 +1170,7 @@ export default function PhotographerAuthPortal({
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
-            {CREDIT_PACKS.map((pack) => {
+            {creditPacks.map((pack) => {
               const isHighlighted = pack.id === 'credits_3000';
               return (
                 <div
@@ -1209,7 +1239,7 @@ export default function PhotographerAuthPortal({
 
         <div className="mt-8 text-center">
           <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-50 border border-amber-200/80 text-amber-900 text-xs font-medium">
-            No cadastro você escolhe apenas 1 modelo: <strong>{PLANS.starter.storageLabel} grátis no Plano Mensal</strong> ou <strong>{WELCOME_BONUS_CREDITS} créditos grátis no modelo Por Créditos</strong>.
+            No cadastro você escolhe apenas 1 modelo: <strong>{starterPlan.storageLabel} grátis no Plano Mensal</strong> ou <strong>{welcomeBonusCredits} créditos grátis no modelo Por Créditos</strong>.
           </span>
         </div>
       </section>

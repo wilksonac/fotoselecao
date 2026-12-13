@@ -13,6 +13,11 @@ import {
   getStorageUsagePercent,
   isSuperAdminEmail
 } from './lib/plans';
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  mergePlatformConfig,
+  resolveDynamicCatalog
+} from './lib/platformConfig';
 import { uploadBlobToR2, deleteKeysFromR2, extractR2KeyFromUrl } from './lib/r2Storage';
 import { sendClientCredentialsEmail, sendSelectionFinalizedEmails } from './lib/brevo';
 import { notifyOfficialWhatsAppEvent } from './lib/whatsappApi';
@@ -252,7 +257,31 @@ export default function App() {
   const [adminLoginError, setAdminLoginError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const effectivePlan = useMemo(() => getPhotographerPlan(photographerProfile), [photographerProfile]);
+  const [platformConfig, setPlatformConfig] = useState(DEFAULT_PLATFORM_CONFIG);
+
+  // Sincroniza configuração dinâmica da plataforma (`saas_settings/platform`) em tempo real
+  useEffect(() => {
+    if (!db) return;
+    const unsub = onSnapshot(
+      doc(db, 'saas_settings', 'platform'),
+      (snap) => {
+        if (snap.exists()) {
+          setPlatformConfig(mergePlatformConfig(snap.data()));
+        }
+      },
+      (err) => {
+        console.warn('[PLATFORM CONFIG] Usando padrões locais:', err?.code || err?.message);
+      }
+    );
+    return () => unsub();
+  }, [db]);
+
+  const dynamicCatalog = useMemo(() => resolveDynamicCatalog(platformConfig), [platformConfig]);
+
+  const effectivePlan = useMemo(
+    () => getPhotographerPlan(photographerProfile, dynamicCatalog.plansMap),
+    [photographerProfile, dynamicCatalog.plansMap]
+  );
 
   const storageUsedBytes = useMemo(() => {
     return (eventos || []).reduce((acc, evt) => {
@@ -4244,6 +4273,7 @@ export default function App() {
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const uid = cred.user.uid;
       const normalizedBillingMode = billingMode === 'credits' ? 'credits' : 'storage';
+      const requireEmailVerif = dynamicCatalog.site.requireEmailVerification !== false;
       const newProfile = createDefaultPhotographerProfile({
         uid,
         email: email.trim(),
@@ -4252,15 +4282,19 @@ export default function App() {
         whatsapp,
         plan: 'starter',
         billingMode: normalizedBillingMode,
-        requiresEmailVerification: true
+        requiresEmailVerification: requireEmailVerif,
+        welcomeBonusCredits: dynamicCatalog.welcomeBonusCredits,
+        starterStorageLimitBytes: dynamicCatalog.plansMap?.starter?.storageLimitBytes
       });
       await setDoc(doc(db, 'photographers', uid), newProfile, { merge: true });
-      setEmailVerifiedOverride(false);
+      setEmailVerifiedOverride(!requireEmailVerif);
       // Envia e-mail nativo de confirmação do Firebase Auth (verificação em 2 etapas)
-      try {
-        await sendEmailVerification(cred.user);
-      } catch (verifyErr) {
-        console.warn('[AUTH] Não foi possível disparar e-mail de verificação automático:', verifyErr?.code);
+      if (requireEmailVerif) {
+        try {
+          await sendEmailVerification(cred.user);
+        } catch (verifyErr) {
+          console.warn('[AUTH] Não foi possível disparar e-mail de verificação automático:', verifyErr?.code);
+        }
       }
       setPhotographerProfile(newProfile);
       setActiveTab('admin');
@@ -4721,6 +4755,7 @@ export default function App() {
         onRegister={handlePhotographerRegister}
         onResetPassword={handlePhotographerResetPassword}
         onOpenClientGalleryToken={handleOpenClientGalleryToken}
+        platformConfig={platformConfig}
         authError={adminLoginError}
         isSubmitting={authSubmitting}
       />
@@ -5034,6 +5069,8 @@ export default function App() {
         <PhotographerProfileModal
           profile={photographerProfile}
           storageUsedBytes={storageUsedBytes}
+          dynamicPlanList={dynamicCatalog.planList}
+          dynamicCreditPacks={dynamicCatalog.creditPacks}
           onSaveProfile={handleSavePhotographerProfile}
           onClose={() => setShowProfileModal(false)}
         />
