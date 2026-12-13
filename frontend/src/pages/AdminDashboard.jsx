@@ -886,10 +886,10 @@ export default function AdminDashboard({
         acesso_restrito: acessoRestrito,
         permitir_auto_cadastro: permitirAutoCadastro,
         travar_fotos_finalizadas: travarFotosFinalizadas,
-        modo_turma: modoTurma,
-        album_habilitado: albumHabilitado,
-        limite_fotos_album: albumHabilitado && limiteFotosAlbum !== '' ? Math.max(0, parseInt(limiteFotosAlbum, 10) || 0) : null,
-        valor_foto_extra_album: albumHabilitado && valorFotoExtraAlbum !== '' ? parseFloat(valorFotoExtraAlbum) : null,
+        modo_turma: Boolean(effectivePlan?.features?.turmaMode && modoTurma),
+        album_habilitado: Boolean(effectivePlan?.features?.albumSelection && albumHabilitado),
+        limite_fotos_album: effectivePlan?.features?.albumSelection && albumHabilitado && limiteFotosAlbum !== '' ? Math.max(0, parseInt(limiteFotosAlbum, 10) || 0) : null,
+        valor_foto_extra_album: effectivePlan?.features?.albumSelection && albumHabilitado && valorFotoExtraAlbum !== '' ? parseFloat(valorFotoExtraAlbum) : null,
         categorias_fotos: categoriasFotos
       };
       onUpdateEvento(editingEventId, updatedFields);
@@ -915,10 +915,10 @@ export default function AdminDashboard({
         acesso_restrito: acessoRestrito,
         permitir_auto_cadastro: permitirAutoCadastro,
         travar_fotos_finalizadas: travarFotosFinalizadas,
-        modo_turma: modoTurma,
-        album_habilitado: albumHabilitado,
-        limite_fotos_album: albumHabilitado && limiteFotosAlbum !== '' ? Math.max(0, parseInt(limiteFotosAlbum, 10) || 0) : null,
-        valor_foto_extra_album: albumHabilitado && valorFotoExtraAlbum !== '' ? parseFloat(valorFotoExtraAlbum) : null,
+        modo_turma: Boolean(effectivePlan?.features?.turmaMode && modoTurma),
+        album_habilitado: Boolean(effectivePlan?.features?.albumSelection && albumHabilitado),
+        limite_fotos_album: effectivePlan?.features?.albumSelection && albumHabilitado && limiteFotosAlbum !== '' ? Math.max(0, parseInt(limiteFotosAlbum, 10) || 0) : null,
+        valor_foto_extra_album: effectivePlan?.features?.albumSelection && albumHabilitado && valorFotoExtraAlbum !== '' ? parseFloat(valorFotoExtraAlbum) : null,
         ...(modoTurma ? { fotos_gerais_turma: [] } : {}),
         clientes_permitidos: targetClientId ? [targetClientId] : [],
         categorias_fotos: categoriasFotos
@@ -2142,14 +2142,7 @@ export default function AdminDashboard({
                                     </span>
                                   )}
 
-                                  {evento.fotos_em_lotes ? (
-                                    <span
-                                      className="text-[8px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded border bg-sky-50 border-sky-200 text-sky-800 flex-shrink-0"
-                                      title="Galeria otimizada em lotes no Firestore — sem limite de 1 MB para fotos ou clientes"
-                                    >
-                                      ⚡ Lotes
-                                    </span>
-                                  ) : photosCount >= 800 && (
+                                  {!evento.fotos_em_lotes && photosCount >= 800 && (
                                     <span
                                       className="text-[8px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded border bg-amber-100 border-amber-300 text-amber-900 flex-shrink-0"
                                       title="Galeria grande no formato antigo — clique em Otimizar Galeria para liberar novos clientes"
@@ -3329,6 +3322,7 @@ export default function AdminDashboard({
                                           <span className="text-[9px] font-bold uppercase tracking-widest text-stone-400 block">
                                             Reconhecimento Facial (Busca por Selfie)
                                           </span>
+                                          {effectivePlan?.features?.faceRecognition ? (
                                           <div className="flex items-stretch gap-1.5">
                                             <button
                                               type="button"
@@ -3388,6 +3382,11 @@ export default function AdminDashboard({
                                               </button>
                                             )}
                                           </div>
+                                          ) : (
+                                            <div className="py-1.5 px-2.5 border border-amber-200 bg-amber-50/70 text-amber-900 rounded-lg sm:rounded text-[10px] font-semibold flex items-center justify-between gap-2">
+                                              <span>🔒 Exclusivo do plano Studio ou Master</span>
+                                            </div>
+                                          )}
                                         </div>
                                       )}
 
@@ -3715,7 +3714,7 @@ export default function AdminDashboard({
                   >
                     Cadastrar Primeiro Cliente
                   </button>
-                  {onBatchImportFormaturaClients && (
+                  {onBatchImportFormaturaClients && effectivePlan?.features?.turmaMode && (
                     <button
                       type="button"
                       onClick={() => setShowFormaturaImportModal(true)}
@@ -3762,7 +3761,7 @@ export default function AdminDashboard({
                     )}
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    {onBatchImportFormaturaClients && (
+                    {onBatchImportFormaturaClients && effectivePlan?.features?.turmaMode && (
                       <button
                         type="button"
                         onClick={() => setShowFormaturaImportModal(true)}
@@ -4412,78 +4411,106 @@ export default function AdminDashboard({
               </label>
 
               {/* Modo Turma / Formatura */}
-              <label className="flex items-center justify-between gap-3 p-3 bg-indigo-50/40 border border-indigo-200/80 rounded-lg cursor-pointer hover:border-indigo-300 transition-colors">
-                <div className="min-w-0">
-                  <span className="block text-[11px] font-bold text-indigo-900 uppercase tracking-wider">🎓 Modo Turma / Formatura</span>
-                  <span className="block text-[10px] text-stone-600 leading-tight mt-0.5">
-                    Visão privada por aluno (+ fotos gerais da turma), carômetro facial e distribuição automática em lote.
-                  </span>
-                </div>
-                <div className="relative inline-flex items-center flex-shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={modoTurma}
-                    onChange={(e) => setModoTurma(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-stone-200 border border-stone-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-stone-400 after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-indigo-700 peer-checked:after:bg-white"></div>
-                </div>
-              </label>
-
-              {/* Incluir Escolha de Álbum */}
-              <div className="p-3 bg-amber-50/40 border border-amber-200/80 rounded-lg space-y-2.5">
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
+              {effectivePlan?.features?.turmaMode ? (
+                <label className="flex items-center justify-between gap-3 p-3 bg-indigo-50/40 border border-indigo-200/80 rounded-lg cursor-pointer hover:border-indigo-300 transition-colors">
                   <div className="min-w-0">
-                    <span className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider">📖 Incluir Escolha de Álbum (2ª Etapa)</span>
+                    <span className="block text-[11px] font-bold text-indigo-900 uppercase tracking-wider">🎓 Modo Turma / Formatura</span>
                     <span className="block text-[10px] text-stone-600 leading-tight mt-0.5">
-                      Após concluir a seleção, libera a escolha das fotos do álbum com cobrança de excedentes via PIX.
+                      Visão privada por aluno (+ fotos gerais da turma), carômetro facial e distribuição automática em lote.
                     </span>
                   </div>
                   <div className="relative inline-flex items-center flex-shrink-0">
                     <input
                       type="checkbox"
-                      checked={albumHabilitado}
-                      onChange={(e) => setAlbumHabilitado(e.target.checked)}
+                      checked={modoTurma}
+                      onChange={(e) => setModoTurma(e.target.checked)}
                       className="sr-only peer"
                     />
-                    <div className="w-9 h-5 bg-stone-200 border border-stone-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-stone-400 after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-amber-600 peer-checked:after:bg-white"></div>
+                    <div className="w-9 h-5 bg-stone-200 border border-stone-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-stone-400 after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-indigo-700 peer-checked:after:bg-white"></div>
                   </div>
                 </label>
-
-                {albumHabilitado && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-amber-200/70 animate-fade-in">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1">
-                        Limite de Fotos do Álbum
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        onWheel={(e) => e.currentTarget.blur()}
-                        value={limiteFotosAlbum}
-                        onChange={(e) => setLimiteFotosAlbum(e.target.value)}
-                        placeholder="Ex: 60"
-                        className="w-full px-3.5 py-2 border border-amber-200 rounded text-sm focus:outline-none focus:border-amber-600 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1">
-                        Valor por Foto Extra do Álbum (R$)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        onWheel={(e) => e.currentTarget.blur()}
-                        value={valorFotoExtraAlbum}
-                        onChange={(e) => setValorFotoExtraAlbum(e.target.value)}
-                        placeholder={valorFotoExtra ? `Padrão: R$ ${valorFotoExtra}` : 'Ex: 15.00'}
-                        className="w-full px-3.5 py-2 border border-amber-200 rounded text-sm focus:outline-none focus:border-amber-600 bg-white"
-                      />
-                    </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3 p-3 bg-stone-50 border border-stone-200 rounded-lg opacity-80">
+                  <div className="min-w-0">
+                    <span className="block text-[11px] font-bold text-stone-600 uppercase tracking-wider">🔒 Modo Turma / Formatura</span>
+                    <span className="block text-[10px] text-stone-500 leading-tight mt-0.5">
+                      Visão privada por aluno e importação em lote. Exclusivo do plano Studio ou Master.
+                    </span>
                   </div>
-                )}
-              </div>
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 whitespace-nowrap">
+                    Studio+
+                  </span>
+                </div>
+              )}
+
+              {/* Incluir Escolha de Álbum */}
+              {effectivePlan?.features?.albumSelection ? (
+                <div className="p-3 bg-amber-50/40 border border-amber-200/80 rounded-lg space-y-2.5">
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <div className="min-w-0">
+                      <span className="block text-[11px] font-bold text-amber-900 uppercase tracking-wider">📖 Incluir Escolha de Álbum (2ª Etapa)</span>
+                      <span className="block text-[10px] text-stone-600 leading-tight mt-0.5">
+                        Após concluir a seleção, libera a escolha das fotos do álbum com cobrança de excedentes via PIX.
+                      </span>
+                    </div>
+                    <div className="relative inline-flex items-center flex-shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={albumHabilitado}
+                        onChange={(e) => setAlbumHabilitado(e.target.checked)}
+                        className="sr-only peer"
+                      />
+                      <div className="w-9 h-5 bg-stone-200 border border-stone-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-stone-400 after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-amber-600 peer-checked:after:bg-white"></div>
+                    </div>
+                  </label>
+
+                  {albumHabilitado && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-amber-200/70 animate-fade-in">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1">
+                          Limite de Fotos do Álbum
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          onWheel={(e) => e.currentTarget.blur()}
+                          value={limiteFotosAlbum}
+                          onChange={(e) => setLimiteFotosAlbum(e.target.value)}
+                          placeholder="Ex: 60"
+                          className="w-full px-3.5 py-2 border border-amber-200 rounded text-sm focus:outline-none focus:border-amber-600 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1">
+                          Valor por Foto Extra do Álbum (R$)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          onWheel={(e) => e.currentTarget.blur()}
+                          value={valorFotoExtraAlbum}
+                          onChange={(e) => setValorFotoExtraAlbum(e.target.value)}
+                          placeholder={valorFotoExtra ? `Padrão: R$ ${valorFotoExtra}` : 'Ex: 15.00'}
+                          className="w-full px-3.5 py-2 border border-amber-200 rounded text-sm focus:outline-none focus:border-amber-600 bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3 p-3 bg-stone-50 border border-stone-200 rounded-lg opacity-80">
+                  <div className="min-w-0">
+                    <span className="block text-[11px] font-bold text-stone-600 uppercase tracking-wider">🔒 Escolha de Álbum (2ª Etapa)</span>
+                    <span className="block text-[10px] text-stone-500 leading-tight mt-0.5">
+                      Seleção separada de fotos para diagramação de álbum. Disponível a partir do plano Pro ou Créditos.
+                    </span>
+                  </div>
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 whitespace-nowrap">
+                    Pro+
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -5658,6 +5685,7 @@ export default function AdminDashboard({
           </div>
 
           {/* Card: Configuração de Pagamento Mercado Pago (PIX Automático) */}
+          {effectivePlan?.features?.onlinePayment ? (
           <div className="bg-stone-50/45 p-6 rounded-xl border border-stone-200/60 space-y-5">
             <div className="border-b border-stone-200/50 pb-3 flex items-center justify-between">
               <div>
@@ -5747,13 +5775,46 @@ export default function AdminDashboard({
               </button>
             </div>
           </div>
+          ) : (
+            <div className="bg-stone-50/70 p-6 rounded-xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-lg">🔒</span>
+                  <h3 className="font-serif-editorial text-lg text-stone-800">Mercado Pago - PIX Automático</h3>
+                </div>
+                <p className="text-xs text-stone-500 mt-1">
+                  Cobrança automática de fotos extras com QR Code PIX e baixa instantânea está disponível a partir do plano <strong>Pro</strong> ou no modelo <strong>Por Créditos</strong>.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap self-start sm:self-center">
+                Plano Pro+
+              </span>
+            </div>
+          )}
 
           {/* Card: Configuração WhatsApp API Oficial (Meta Cloud API) */}
-          <WhatsAppOfficialSettingsCard
-            contatoForm={contatoForm}
-            setContatoForm={setContatoForm}
-            onSaveContato={onSaveContato}
-          />
+          {effectivePlan?.features?.officialWhatsApp ? (
+            <WhatsAppOfficialSettingsCard
+              contatoForm={contatoForm}
+              setContatoForm={setContatoForm}
+              onSaveContato={onSaveContato}
+            />
+          ) : (
+            <div className="bg-stone-50/70 p-6 rounded-xl border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-lg">🔒</span>
+                  <h3 className="font-serif-editorial text-lg text-stone-800">WhatsApp API Oficial (Meta Cloud API)</h3>
+                </div>
+                <p className="text-xs text-stone-500 mt-1">
+                  Disparo automático de notificações pela API Oficial do WhatsApp está disponível exclusivamente nos planos <strong>Studio</strong> e <strong>Master</strong>.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap self-start sm:self-center">
+                Plano Studio+
+              </span>
+            </div>
+          )}
         </div>
       )}
 

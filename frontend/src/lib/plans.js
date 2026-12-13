@@ -371,7 +371,9 @@ export function createDefaultPhotographerProfile({
 }) {
   const resolvedStudio = (studioName || displayName || 'Meu Estúdio Fotográfico').trim();
   const resolvedPlan = PLANS[plan] ? plan : 'starter';
-  const resolvedMode = BILLING_MODES[billingMode] ? billingMode : 'storage';
+  const resolvedMode = billingMode === 'credits' ? 'credits' : 'storage';
+  const initialCredits = resolvedMode === 'credits' ? WELCOME_BONUS_CREDITS : 0;
+  const initialStorageLimit = resolvedMode === 'storage' ? PLANS[resolvedPlan].storageLimitBytes : 0;
   return {
     uid,
     email: String(email || '').trim().toLowerCase(),
@@ -389,10 +391,10 @@ export function createDefaultPhotographerProfile({
     endereco: '',
     plan: resolvedPlan,
     billing_mode: resolvedMode,
-    photo_credits_balance: WELCOME_BONUS_CREDITS,
+    photo_credits_balance: initialCredits,
     photo_credits_used: 0,
     storage_used_bytes: 0,
-    storage_limit_bytes: PLANS[resolvedPlan].storageLimitBytes,
+    storage_limit_bytes: initialStorageLimit,
     mercado_pago_configured: false,
     mercado_pago_ativo: false,
     template_mensagem:

@@ -24,6 +24,11 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      '/api': {
+        target: 'https://fotoselecao-zeta.vercel.app',
+        changeOrigin: true,
+        secure: true
+      },
       '/api-brevo': {
         target: 'https://api.brevo.com',
         changeOrigin: true,

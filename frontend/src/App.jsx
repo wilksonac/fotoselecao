@@ -4230,7 +4230,7 @@ export default function App() {
     }
   };
 
-  const handlePhotographerRegister = async ({ email, password, nome, studioName, whatsapp }) => {
+  const handlePhotographerRegister = async ({ email, password, nome, studioName, whatsapp, billingMode = 'storage' }) => {
     setAdminLoginError('');
     if (!auth || !db) {
       setAdminLoginError('Firebase não configurado. Verifique o arquivo .env.');
@@ -4240,13 +4240,15 @@ export default function App() {
     try {
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const uid = cred.user.uid;
+      const normalizedBillingMode = billingMode === 'credits' ? 'credits' : 'storage';
       const newProfile = createDefaultPhotographerProfile({
         uid,
         email: email.trim(),
         displayName: nome,
         studioName,
         whatsapp,
-        plan: 'starter'
+        plan: 'starter',
+        billingMode: normalizedBillingMode
       });
       await setDoc(doc(db, 'photographers', uid), newProfile, { merge: true });
       setPhotographerProfile(newProfile);

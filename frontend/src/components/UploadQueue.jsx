@@ -818,7 +818,7 @@ const compressImage = (file, highQuality = false) => {
           categoria: batchCategory,
           destaque: batchDestaque,
           highQuality: batchHighQuality,
-          indexFaces: forceDisableFaceIndex ? false : batchFaceIndex,
+          indexFaces: (!allowFaceRecognition || forceDisableFaceIndex) ? false : batchFaceIndex,
           targetClientIds: entryClientIds,
           isGeneral: entryIsGeneral,
           targetLabels: entryLabels
@@ -1296,31 +1296,46 @@ const compressImage = (file, highQuality = false) => {
           {/* Opção Opcional: Reconhecimento Facial durante o Upload */}
           {onSaveFaceDescriptors && (
             <div className="w-full pt-2.5 mt-1 border-t border-stone-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <label className="relative inline-flex items-center cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={batchFaceIndex}
-                  onChange={(e) => {
-                    const newVal = e.target.checked;
-                    setBatchFaceIndex(newVal);
-                    setQueue(prev => prev.map(item => item.status === 'idle' ? { ...item, indexFaces: newVal } : item));
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-8 h-4 bg-stone-200 border border-stone-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-stone-400 after:rounded-full after:h-2.5 after:w-2.5 after:transition-all peer-checked:bg-emerald-600 peer-checked:after:bg-white"></div>
-                <span className="ml-2 text-[10px] font-bold text-stone-800 uppercase tracking-wider">
-                  🤳 Reconhecimento Facial (Busca por Selfie)
-                </span>
-              </label>
-              <span className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
-                batchFaceIndex
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-white border-stone-200 text-stone-500'
-              }`}>
-                {batchFaceIndex
-                  ? 'Ativo: detecta rostos no PC (custo R$ 0,00)'
-                  : 'Desligado (você pode indexar depois na galeria)'}
-              </span>
+              {allowFaceRecognition ? (
+                <>
+                  <label className="relative inline-flex items-center cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={batchFaceIndex}
+                      onChange={(e) => {
+                        const newVal = e.target.checked;
+                        setBatchFaceIndex(newVal);
+                        setQueue(prev => prev.map(item => item.status === 'idle' ? { ...item, indexFaces: newVal } : item));
+                      }}
+                      className="sr-only peer"
+                    />
+                    <div className="w-8 h-4 bg-stone-200 border border-stone-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-stone-400 after:rounded-full after:h-2.5 after:w-2.5 after:transition-all peer-checked:bg-emerald-600 peer-checked:after:bg-white"></div>
+                    <span className="ml-2 text-[10px] font-bold text-stone-800 uppercase tracking-wider">
+                      🤳 Reconhecimento Facial (Busca por Selfie)
+                    </span>
+                  </label>
+                  <span className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
+                    batchFaceIndex
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-white border-stone-200 text-stone-500'
+                  }`}>
+                    {batchFaceIndex
+                      ? 'Ativo: detecta rostos no PC (custo R$ 0,00)'
+                      : 'Desligado (você pode indexar depois na galeria)'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <div className="inline-flex items-center gap-2 text-stone-400 select-none">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      🔒 Reconhecimento Facial (Busca por Selfie)
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-medium px-2 py-0.5 rounded border bg-amber-50 border-amber-200 text-amber-800">
+                    Disponível no plano Studio ou Master
+                  </span>
+                </>
+              )}
             </div>
           )}
         </div>
