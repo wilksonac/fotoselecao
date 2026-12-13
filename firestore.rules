@@ -35,7 +35,8 @@ service cloud.firestore {
             'courtesy_plan',
             'courtesy_until',
             'courtesy_note',
-            'plan_expires_at'
+            'plan_expires_at',
+            'last_auto_pix_id'
           ])
           && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['photo_credits_balance', 'photo_credits_used'])
@@ -45,6 +46,22 @@ service cloud.firestore {
               && request.resource.data.photo_credits_balance <= resource.data.photo_credits_balance
             )
           )
+        )
+        || (
+          isOwner(uid)
+          && request.resource.data.last_auto_pix_id is string
+          && request.resource.data.last_auto_pix_id != resource.data.get('last_auto_pix_id', '')
+          && exists(/databases/$(database)/documents/saas_payments/$(request.resource.data.last_auto_pix_id))
+          && get(/databases/$(database)/documents/saas_payments/$(request.resource.data.last_auto_pix_id)).data.photographer_id == uid
+          && get(/databases/$(database)/documents/saas_payments/$(request.resource.data.last_auto_pix_id)).data.status == 'approved'
+          && get(/databases/$(database)/documents/saas_payments/$(request.resource.data.last_auto_pix_id)).data.metodo == 'pix_auto'
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'plan_overrides',
+            'account_status',
+            'courtesy_plan',
+            'courtesy_until',
+            'courtesy_note'
+          ])
         );
       allow delete: if false;
     }
@@ -93,7 +110,14 @@ service cloud.firestore {
       allow read: if isSuperAdmin() || (isSignedIn() && resource.data.photographer_id == request.auth.uid);
       allow create: if isSignedIn()
         && request.resource.data.photographer_id == request.auth.uid
-        && request.resource.data.status == 'pending';
+        && (
+          request.resource.data.status == 'pending'
+          || (
+            request.resource.data.status == 'approved'
+            && request.resource.data.metodo == 'pix_auto'
+            && request.resource.data.mp_payment_id is string
+          )
+        );
       allow update, delete: if isSuperAdmin();
     }
   }

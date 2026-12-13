@@ -63,6 +63,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     whatsapp: ''
   });
   const [savingBilling, setSavingBilling] = useState(false);
+  const [autoPixServerActive, setAutoPixServerActive] = useState(false);
   const [processingPaymentId, setProcessingPaymentId] = useState(null);
   const [courtesyPlanByUid, setCourtesyPlanByUid] = useState({});
   const [courtesyNoteByUid, setCourtesyNoteByUid] = useState({});
@@ -157,6 +158,11 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
         console.error('[SUPER ADMIN] Erro ao carregar configurações de recebimento:', err);
       }
     );
+
+    fetch('/api/saas-pix?action=config')
+      .then((r) => (r.ok ? r.json() : { autoPixEnabled: false }))
+      .then((data) => setAutoPixServerActive(Boolean(data?.autoPixEnabled)))
+      .catch(() => setAutoPixServerActive(false));
 
     return () => {
       unsubPhotographers();
@@ -743,8 +749,29 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
               Como os fotógrafos vão te pagar (PIX)
             </h2>
             <p className="text-xs text-stone-500 mt-1">
-              Com a sua Chave PIX cadastrada, o sistema gera automaticamente um <strong>PIX Copia e Cola</strong> com o valor exato do plano ou pacote de créditos escolhido pelo fotógrafo.
+              Cadastre <code>SAAS_MERCADO_PAGO_TOKEN</code> nas Environment Variables da Vercel para <strong>liberação 100% automática com QR Code</strong>, ou use sua Chave PIX abaixo como fallback.
             </p>
+          </div>
+
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+              autoPixServerActive
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <div>
+              <div className="font-bold">
+                {autoPixServerActive
+                  ? '⚡ PIX Automático Mercado Pago: ATIVO'
+                  : '⏳ PIX Automático Mercado Pago: Pendente na Vercel'}
+              </div>
+              <div className="text-[11px] opacity-90 mt-0.5">
+                {autoPixServerActive
+                  ? 'Pagamentos de planos e créditos estão gerando QR Code e liberando automaticamente na hora.'
+                  : 'Adicione seu Access Token do Mercado Pago em SAAS_MERCADO_PAGO_TOKEN na Vercel (Settings → Environment Variables) e faça redeploy.'}
+              </div>
+            </div>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">

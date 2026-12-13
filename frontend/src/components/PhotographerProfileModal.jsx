@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { addDoc, collection, doc, getDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import React, { useEffect, useRef, useState } from 'react';
+import { addDoc, collection, doc, getDoc, increment, setDoc, updateDoc } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
 import {
+  PLANS,
   PLAN_LIST,
   CREDIT_PACKS,
   BILLING_MODES,
@@ -51,19 +52,188 @@ export default function PhotographerProfileModal({
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [saasBilling, setSaasBilling] = useState(null);
+  const [autoPixEnabled, setAutoPixEnabled] = useState(false);
   const [checkoutItem, setCheckoutItem] = useState(null);
+  const [autoPixLoading, setAutoPixLoading] = useState(false);
+  const [autoPixData, setAutoPixData] = useState(null);
+  const [autoPixError, setAutoPixError] = useState('');
+  const [autoPixChecking, setAutoPixChecking] = useState(false);
+  const [autoPixApproved, setAutoPixApproved] = useState(false);
   const [pixCopied, setPixCopied] = useState(false);
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentSubmitted, setPaymentSubmitted] = useState(false);
+  const activatedPaymentIdsRef = useRef(new Set());
 
   useEffect(() => {
-    if (!db || activeSubTab !== 'plan') return;
-    getDoc(doc(db, 'saas_settings', 'billing'))
-      .then((snap) => {
-        if (snap.exists()) setSaasBilling(snap.data());
-      })
-      .catch((err) => console.warn('[SAAS BILLING] Erro ao carregar recebimento:', err));
+    if (activeSubTab !== 'plan') return;
+    if (db) {
+      getDoc(doc(db, 'saas_settings', 'billing'))
+        .then((snap) => {
+          if (snap.exists()) setSaasBilling(snap.data());
+        })
+        .catch((err) => console.warn('[SAAS BILLING] Erro ao carregar recebimento:', err));
+    }
+    fetch('/api/saas-pix?action=config')
+      .then((r) => (r.ok ? r.json() : { autoPixEnabled: false }))
+      .then((data) => setAutoPixEnabled(Boolean(data?.autoPixEnabled)))
+      .catch(() => setAutoPixEnabled(false));
   }, [activeSubTab]);
+
+  const startCheckout = async (item) => {
+    setCheckoutItem(item);
+    setPaymentSubmitted(false);
+    setPixCopied(false);
+    setAutoPixData(null);
+    setAutoPixError('');
+    setAutoPixApproved(false);
+
+    if (!autoPixEnabled) return;
+
+    setAutoPixLoading(true);
+    try {
+      const idToken = await auth?.currentUser?.getIdToken?.();
+      if (!idToken) throw new Error('Sessão expirada. Faça login novamente.');
+
+      const res = await fetch('/api/saas-pix', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          action: 'create',
+          type: item.type,
+          itemId: item.id,
+          payerEmail: profile?.email || auth?.currentUser?.email || '',
+          payerName: profile?.studio_name || profile?.nome || 'Fotógrafo'
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.paymentId) {
+        throw new Error(data?.error || 'Não foi possível gerar o PIX automático agora.');
+      }
+      setAutoPixData(data);
+    } catch (err) {
+      console.error('[SAAS PIX] Erro ao gerar PIX automático:', err);
+      setAutoPixError(err.message || 'Erro ao gerar PIX automático.');
+    } finally {
+      setAutoPixLoading(false);
+    }
+  };
+
+  const activateApprovedSaasPayment = async (checkData) => {
+    const uid = profile?.uid || profile?.id || auth?.currentUser?.uid;
+    if (!db || !uid || !checkData?.paymentId) return;
+    const mpDocId = `mp_${checkData.paymentId}`;
+    if (activatedPaymentIdsRef.current.has(mpDocId)) return;
+    activatedPaymentIdsRef.current.add(mpDocId);
+
+    try {
+      const paymentDocRef = doc(db, 'saas_payments', mpDocId);
+      const existingSnap = await getDoc(paymentDocRef);
+      if (existingSnap.exists()) {
+        setAutoPixApproved(true);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      await setDoc(paymentDocRef, {
+        photographer_id: uid,
+        photographer_name: profile?.studio_name || profile?.nome || 'Fotógrafo',
+        photographer_email: profile?.email || auth?.currentUser?.email || '',
+        type: checkData.type,
+        item_id: checkData.itemId,
+        item_label: checkData.label || checkoutItem?.label || 'Assinatura FOTOSELECAO',
+        plan_id: checkData.planId || null,
+        credits_amount: Number(checkData.creditsAmount || 0),
+        amount: Number(checkData.amount || checkoutItem?.amount || 0),
+        status: 'approved',
+        metodo: 'pix_auto',
+        mp_payment_id: String(checkData.paymentId),
+        approved_at: checkData.dateApproved || nowIso,
+        created_at: nowIso
+      });
+
+      const currentMode = profile?.billing_mode || 'storage';
+      const currentPlan = profile?.plan || 'starter';
+
+      if (checkData.type === 'credits' && Number(checkData.creditsAmount) > 0) {
+        const nextMode =
+          currentMode === 'storage' && currentPlan === 'starter'
+            ? 'credits'
+            : currentMode === 'storage'
+            ? 'hybrid'
+            : currentMode;
+        await updateDoc(doc(db, 'photographers', uid), {
+          photo_credits_balance: increment(Math.round(Number(checkData.creditsAmount))),
+          billing_mode: nextMode,
+          last_auto_pix_id: mpDocId,
+          updated_at: nowIso
+        });
+      } else if (checkData.type === 'plan' && checkData.planId && PLANS[checkData.planId]) {
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        const nextMode = currentMode === 'credits' ? 'hybrid' : currentMode;
+        await updateDoc(doc(db, 'photographers', uid), {
+          plan: checkData.planId,
+          storage_limit_bytes: PLANS[checkData.planId].storageLimitBytes,
+          billing_mode: nextMode,
+          plan_expires_at: expiresAt,
+          last_auto_pix_id: mpDocId,
+          updated_at: nowIso
+        });
+      }
+
+      setAutoPixApproved(true);
+    } catch (err) {
+      activatedPaymentIdsRef.current.delete(mpDocId);
+      console.error('[SAAS PIX] Erro ao ativar plano/créditos automaticamente:', err);
+      setAutoPixError('Pagamento aprovado no PIX, mas houve erro ao gravar no banco. Avise o suporte com o ID #' + checkData.paymentId);
+    }
+  };
+
+  const checkAutoPixNow = async (manual = false) => {
+    if (!autoPixData?.paymentId || autoPixApproved) return;
+    if (manual) setAutoPixChecking(true);
+    try {
+      const idToken = await auth?.currentUser?.getIdToken?.();
+      if (!idToken) return;
+      const res = await fetch('/api/saas-pix', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          action: 'check',
+          paymentId: autoPixData.paymentId
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.isApproved) {
+        await activateApprovedSaasPayment(data);
+      }
+    } catch (err) {
+      if (manual) console.error('[SAAS PIX] Erro ao verificar PIX:', err);
+    } finally {
+      if (manual) setAutoPixChecking(false);
+    }
+  };
+
+  // Polling automático a cada 3.5s + verificação imediata ao voltar do app do banco
+  useEffect(() => {
+    if (!autoPixData?.paymentId || autoPixApproved) return;
+    const interval = setInterval(() => {
+      checkAutoPixNow(false);
+    }, 3500);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkAutoPixNow(false);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [autoPixData?.paymentId, autoPixApproved]);
 
   const pixBrCode = checkoutItem && saasBilling?.pix_key
     ? generatePixBrCode({
@@ -76,7 +246,7 @@ export default function PhotographerProfileModal({
     : '';
 
   const handleCopyPixCode = async () => {
-    const textToCopy = pixBrCode || saasBilling?.pix_key || '';
+    const textToCopy = autoPixData?.qrCode || pixBrCode || saasBilling?.pix_key || '';
     if (!textToCopy) return;
     try {
       await navigator.clipboard.writeText(textToCopy);
@@ -515,7 +685,7 @@ export default function PhotographerProfileModal({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                      Pagamento via PIX · Liberação Rápida
+                      {autoPixEnabled ? '⚡ PIX Automático · Liberação Instantânea' : 'Pagamento via PIX · Liberação Rápida'}
                     </span>
                     <h4 className="text-lg font-serif font-semibold text-stone-900">
                       {checkoutItem.label} — {checkoutItem.priceLabel}
@@ -525,6 +695,9 @@ export default function PhotographerProfileModal({
                     type="button"
                     onClick={() => {
                       setCheckoutItem(null);
+                      setAutoPixData(null);
+                      setAutoPixError('');
+                      setAutoPixApproved(false);
                       setPaymentSubmitted(false);
                       setPixCopied(false);
                     }}
@@ -534,7 +707,85 @@ export default function PhotographerProfileModal({
                   </button>
                 </div>
 
-                {saasBilling?.pix_key ? (
+                {autoPixApproved ? (
+                  <div className="bg-white rounded-xl p-5 border-2 border-emerald-400 text-center space-y-2">
+                    <div className="text-3xl">🎉</div>
+                    <h5 className="font-serif text-xl font-semibold text-emerald-900">
+                      Pagamento PIX Confirmado!
+                    </h5>
+                    <p className="text-xs text-stone-600">
+                      <strong>{checkoutItem.label}</strong> já foi liberado automaticamente na sua conta!
+                    </p>
+                  </div>
+                ) : autoPixEnabled ? (
+                  <div className="bg-white rounded-xl p-4 border border-emerald-200 space-y-4">
+                    {autoPixLoading ? (
+                      <div className="py-8 flex flex-col items-center justify-center gap-2 text-stone-500">
+                        <div className="w-6 h-6 border-2 border-stone-300 border-t-emerald-600 rounded-full animate-spin" />
+                        <span className="text-xs font-semibold">Gerando QR Code PIX...</span>
+                      </div>
+                    ) : autoPixError ? (
+                      <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 space-y-2">
+                        <div>{autoPixError}</div>
+                        <button
+                          type="button"
+                          onClick={() => startCheckout(checkoutItem)}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-bold"
+                        >
+                          Tentar Novamente
+                        </button>
+                      </div>
+                    ) : autoPixData ? (
+                      <>
+                        <div className="flex flex-col sm:flex-row items-center gap-4">
+                          {autoPixData.qrCodeBase64 && (
+                            <img
+                              src={`data:image/png;base64,${autoPixData.qrCodeBase64}`}
+                              alt="QR Code PIX"
+                              className="w-40 h-40 rounded-xl border border-stone-200 p-1.5 bg-white shrink-0"
+                            />
+                          )}
+                          <div className="flex-1 space-y-2.5 w-full">
+                            <div className="text-xs text-stone-600">
+                              Escaneie o QR Code ou copie o código PIX abaixo. Assim que pagar, <strong>seu plano/créditos são liberados automaticamente na hora</strong>!
+                            </div>
+
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                readOnly
+                                value={autoPixData.qrCode || ''}
+                                className="flex-1 px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-mono text-stone-700"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleCopyPixCode}
+                                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0"
+                              >
+                                {pixCopied ? '✓ Copiado!' : '📋 Copiar PIX'}
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                                Aguardando confirmação automática...
+                              </span>
+                              <button
+                                type="button"
+                                disabled={autoPixChecking}
+                                onClick={() => checkAutoPixNow(true)}
+                                className="px-3 py-1.5 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-stone-700 text-[11px] font-bold"
+                              >
+                                {autoPixChecking ? 'Verificando...' : '🔄 Já paguei — Verificar Agora'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                ) : saasBilling?.pix_key ? (
                   <div className="bg-white rounded-xl p-4 border border-emerald-200 space-y-3">
                     <div className="text-xs text-stone-700 space-y-1">
                       <div>
@@ -582,7 +833,7 @@ export default function PhotographerProfileModal({
                   </div>
                 )}
 
-                {paymentSubmitted ? (
+                {!autoPixEnabled && (paymentSubmitted ? (
                   <div className="p-3.5 rounded-xl bg-white border border-emerald-300 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <strong>✓ Pedido registrado!</strong> Assim que a administração confirmar o pagamento, seu plano/créditos serão liberados automaticamente.
@@ -615,7 +866,7 @@ export default function PhotographerProfileModal({
                       💬 Falar no WhatsApp
                     </a>
                   </div>
-                )}
+                ))}
               </div>
             )}
 
@@ -650,10 +901,8 @@ export default function PhotographerProfileModal({
                       ) : p.priceMonthly > 0 ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            setPaymentSubmitted(false);
-                            setPixCopied(false);
-                            setCheckoutItem({
+                          onClick={() =>
+                            startCheckout({
                               type: 'plan',
                               id: p.id,
                               planId: p.id,
@@ -661,8 +910,8 @@ export default function PhotographerProfileModal({
                               label: `Plano ${p.name} (30 dias)`,
                               amount: p.priceMonthly,
                               priceLabel: p.priceLabel
-                            });
-                          }}
+                            })
+                          }
                           className="w-full py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-bold transition-colors"
                         >
                           Assinar via PIX
@@ -702,10 +951,8 @@ export default function PhotographerProfileModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setPaymentSubmitted(false);
-                        setPixCopied(false);
-                        setCheckoutItem({
+                      onClick={() =>
+                        startCheckout({
                           type: 'credits',
                           id: pack.id,
                           planId: null,
@@ -713,8 +960,8 @@ export default function PhotographerProfileModal({
                           label: `Pack ${pack.credits.toLocaleString('pt-BR')} créditos`,
                           amount: pack.price,
                           priceLabel: pack.priceLabel
-                        });
-                      }}
+                        })
+                      }
                       className="w-full py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition-colors"
                     >
                       Comprar Créditos
