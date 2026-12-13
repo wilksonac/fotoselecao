@@ -163,6 +163,7 @@ export default function UploadQueue({
   allowFaceRecognition = true,
   faceIndexLimit = null,
   faceIndexRemaining = null,
+  onOpenPlanModal = null,
   onCreateClient = null,
   onAssignTurmaPhotosBatch = null,
   onUploadSuccess,
@@ -1326,23 +1327,33 @@ const compressImage = (file, highQuality = false) => {
                       🤳 Reconhecimento Facial (Busca por Selfie)
                     </span>
                   </label>
-                  <span className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
-                    faceIndexRemaining !== null && faceIndexRemaining <= 0
-                      ? 'bg-red-50 border-red-200 text-red-700'
-                      : batchFaceIndex
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-white border-stone-200 text-stone-500'
-                  }`}>
-                    {faceIndexRemaining !== null
-                      ? faceIndexRemaining <= 0
-                        ? 'Sem créditos faciais — recarregue em Meu Plano'
+                  {faceIndexRemaining !== null && faceIndexRemaining <= 0 && onOpenPlanModal ? (
+                    <button
+                      type="button"
+                      onClick={onOpenPlanModal}
+                      className="text-[10px] font-semibold px-2.5 py-1 rounded border bg-red-50 hover:bg-red-100 border-red-200 text-red-700 underline transition-colors cursor-pointer"
+                    >
+                      Sem créditos faciais — recarregue em Meu Plano →
+                    </button>
+                  ) : (
+                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
+                      faceIndexRemaining !== null && faceIndexRemaining <= 0
+                        ? 'bg-red-50 border-red-200 text-red-700'
                         : batchFaceIndex
-                        ? `Ativo (AWS): ${faceIndexRemaining.toLocaleString('pt-BR')} créditos faciais disponíveis`
-                        : `Saldo facial: ${faceIndexRemaining.toLocaleString('pt-BR')} fotos disponíveis`
-                      : batchFaceIndex
-                      ? 'Ativo: AWS Rekognition (Alta Precisão)'
-                      : 'Desligado (você pode indexar depois na galeria)'}
-                  </span>
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-white border-stone-200 text-stone-500'
+                    }`}>
+                      {faceIndexRemaining !== null
+                        ? faceIndexRemaining <= 0
+                          ? 'Sem créditos faciais — recarregue em Meu Plano'
+                          : batchFaceIndex
+                          ? `Ativo (AWS): ${faceIndexRemaining.toLocaleString('pt-BR')} créditos faciais disponíveis`
+                          : `Saldo facial: ${faceIndexRemaining.toLocaleString('pt-BR')} fotos disponíveis`
+                        : batchFaceIndex
+                        ? 'Ativo: AWS Rekognition (Alta Precisão)'
+                        : 'Desligado (você pode indexar depois na galeria)'}
+                    </span>
+                  )}
                 </>
               ) : (
                 <>
@@ -1351,9 +1362,19 @@ const compressImage = (file, highQuality = false) => {
                       🔒 Reconhecimento Facial (Busca por Selfie)
                     </span>
                   </div>
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded border bg-emerald-50 border-emerald-200 text-emerald-800">
-                    Agregue Créditos Faciais em "Meu Plano"
-                  </span>
+                  {onOpenPlanModal ? (
+                    <button
+                      type="button"
+                      onClick={onOpenPlanModal}
+                      className="text-[10px] font-semibold px-2.5 py-1 rounded border bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-900 underline transition-colors cursor-pointer"
+                    >
+                      Agregue Créditos Faciais em "Meu Plano" →
+                    </button>
+                  ) : (
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded border bg-emerald-50 border-emerald-200 text-emerald-800">
+                      Agregue Créditos Faciais em "Meu Plano"
+                    </span>
+                  )}
                 </>
               )}
             </div>

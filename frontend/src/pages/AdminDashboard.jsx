@@ -3383,9 +3383,14 @@ export default function AdminDashboard({
                                             )}
                                           </div>
                                           ) : (
-                                            <div className="py-1.5 px-2.5 border border-emerald-200 bg-emerald-50/70 text-emerald-900 rounded-lg sm:rounded text-[10px] font-semibold flex items-center justify-between gap-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => onOpenProfileModal && onOpenProfileModal('plan-face')}
+                                              className="w-full py-1.5 px-2.5 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 rounded-lg sm:rounded text-[10px] font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                                            >
                                               <span>🔒 Adquira Créditos Faciais em "Meu Plano" para ativar</span>
-                                            </div>
+                                              <span className="underline font-bold whitespace-nowrap">Ver pacotes →</span>
+                                            </button>
                                           )}
                                         </div>
                                       )}

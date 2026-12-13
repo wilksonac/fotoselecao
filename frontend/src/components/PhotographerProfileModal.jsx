@@ -32,6 +32,7 @@ export default function PhotographerProfileModal({
   dynamicPlanList = PLAN_LIST,
   dynamicCreditPacks = CREDIT_PACKS,
   dynamicFaceCreditPacks = FACE_CREDIT_PACKS,
+  initialTab = 'brand',
   onSaveProfile,
   onClose
 }) {
@@ -50,7 +51,18 @@ export default function PhotographerProfileModal({
   const [email, setEmail] = useState(profile?.email || '');
   const [endereco, setEndereco] = useState(profile?.endereco || '');
 
-  const [activeSubTab, setActiveSubTab] = useState('brand'); // 'brand' | 'plan'
+  const [activeSubTab, setActiveSubTab] = useState(
+    initialTab === 'plan' || initialTab === 'plan-face' ? 'plan' : 'brand'
+  ); // 'brand' | 'plan'
+  const faceCreditsSectionRef = useRef(null);
+
+  useEffect(() => {
+    if (initialTab === 'plan-face') {
+      setTimeout(() => {
+        faceCreditsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
+  }, [initialTab]);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -917,7 +929,7 @@ export default function PhotographerProfileModal({
             </div>
 
             {/* Pacotes de Créditos de Reconhecimento Facial (agregável a qualquer plano) */}
-            <div className="pt-2 border-t border-stone-200/80">
+            <div ref={faceCreditsSectionRef} className="pt-2 border-t border-stone-200/80">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-800">
                   🤳 Créditos de Reconhecimento Facial (Busca por Selfie com IA)

@@ -250,6 +250,11 @@ export default function App() {
   const [photographerProfile, setPhotographerProfile] = useState(null);
   const [magicPhotographerProfile, setMagicPhotographerProfile] = useState(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileModalInitialTab, setProfileModalInitialTab] = useState('brand');
+  const openProfileModal = (tab = 'brand') => {
+    setProfileModalInitialTab(tab);
+    setShowProfileModal(true);
+  };
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
@@ -5042,6 +5047,7 @@ export default function App() {
                 allowFaceRecognition={Boolean(effectivePlan.features.faceRecognition && (effectivePlan.effectiveFaceQuotaRemaining || 0) > 0)}
                 faceIndexLimit={effectivePlan.effectiveFaceQuotaLimit}
                 faceIndexRemaining={effectivePlan.effectiveFaceQuotaRemaining}
+                onOpenPlanModal={() => openProfileModal('plan-face')}
                 onCreateClient={handleAddCliente}
                 onAssignTurmaPhotosBatch={(payload) => handleAssignTurmaPhotosBatch(activeEvent.id, payload)}
                 onUploadSuccess={handleUploadSuccess}
@@ -5066,7 +5072,7 @@ export default function App() {
               photographerProfile={photographerProfile}
               effectivePlan={effectivePlan}
               storageUsedBytes={storageUsedBytes}
-              onOpenProfileModal={() => setShowProfileModal(true)}
+              onOpenProfileModal={(tab) => openProfileModal(typeof tab === 'string' ? tab : 'brand')}
               onAddCliente={handleAddCliente}
               onDeleteCliente={handleDeleteCliente}
               onMergeDuplicateClients={handleMergeDuplicateClients}
@@ -5125,6 +5131,7 @@ export default function App() {
           dynamicPlanList={dynamicCatalog.planList}
           dynamicCreditPacks={dynamicCatalog.creditPacks}
           dynamicFaceCreditPacks={dynamicCatalog.faceCreditPacks}
+          initialTab={profileModalInitialTab}
           onSaveProfile={handleSavePhotographerProfile}
           onClose={() => setShowProfileModal(false)}
         />
