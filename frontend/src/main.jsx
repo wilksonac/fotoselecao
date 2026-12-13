@@ -3,84 +3,85 @@ import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
 
+const AUTO_RELOAD_KEY = 'fotoselecao_auto_reload_ts';
+
+function trySilentAutoReload() {
+  try {
+    const last = Number(sessionStorage.getItem(AUTO_RELOAD_KEY) || 0);
+    // Evita loop infinito: só recarrega automaticamente se faz mais de 15s desde a última tentativa
+    if (Date.now() - last > 15000) {
+      sessionStorage.setItem(AUTO_RELOAD_KEY, String(Date.now()));
+      window.location.reload();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+// Recuperação automática silenciosa quando um novo deploy substitui chunks antigos (Vite)
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    trySilentAutoReload();
+  });
+}
+
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, isRecovering: false };
   }
 
-  static getDerivedStateFromError(error) {
-    return { hasError: true, error };
+  static getDerivedStateFromError() {
+    return { hasError: true };
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error("ErrorBoundary caught an error", error, errorInfo);
+    console.error('[FOTOSELECAO] Erro capturado pelo ErrorBoundary:', error, errorInfo);
+    // Tenta recuperar silenciosamente recarregando a página uma vez (resolve chunks desatualizados pós-deploy e erros transitórios)
+    if (trySilentAutoReload()) {
+      this.setState({ isRecovering: true });
+    }
   }
 
   render() {
     if (this.state.hasError) {
+      if (this.state.isRecovering) {
+        return (
+          <div className="min-h-screen bg-[#FAF9F6] text-stone-800 flex flex-col items-center justify-center px-4 text-center">
+            <div className="w-7 h-7 border-2 border-stone-300 border-t-stone-900 rounded-full animate-spin mb-3" />
+            <p className="text-xs font-medium text-stone-500">Atualizando a página...</p>
+          </div>
+        );
+      }
+
       return (
-        <div style={{
-          padding: '40px 24px',
-          background: '#0c0a09',
-          color: '#ef4444',
-          fontFamily: 'monospace',
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-          alignItems: 'center',
-          textAlign: 'center',
-          boxSizing: 'border-box'
-        }}>
-          <h1 style={{ fontSize: '22px', marginBottom: '12px', color: '#f87171', letterSpacing: '0.05em' }}>
-            OPS! OCORREU UM ERRO DE RENDERIZAÇÃO
-          </h1>
-          <p style={{ fontSize: '13px', color: '#d6d3d1', maxWidth: '600px', margin: '0 auto 24px auto', lineHeight: '1.6' }}>
-            Isso geralmente ocorre devido a dados antigos ou inconsistências no cache do navegador (LocalStorage).
-          </p>
-          
-          <pre style={{
-            background: '#1c1917',
-            padding: '20px',
-            borderRadius: '8px',
-            textAlign: 'left',
-            maxWidth: '800px',
-            width: '90%',
-            overflowX: 'auto',
-            border: '1px solid #44403c',
-            color: '#fca5a5',
-            fontSize: '11px',
-            lineHeight: '1.5',
-            boxSizing: 'border-box',
-            marginBottom: '28px'
-          }}>
-            {this.state.error && this.state.error.toString()}
-            {"\n\n"}
-            {this.state.error && this.state.error.stack}
-          </pre>
-          
-          <button
-            onClick={() => {
-              localStorage.clear();
-              window.location.reload();
-            }}
-            style={{
-              padding: '12px 28px',
-              background: '#ef4444',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              fontWeight: 'bold',
-              cursor: 'pointer',
-              textTransform: 'uppercase',
-              letterSpacing: '0.1em',
-              fontSize: '11px',
-              boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)'
-            }}
-          >
-            Limpar Cache Local e Recarregar
-          </button>
+        <div className="min-h-screen bg-[#FAF9F6] text-stone-800 flex flex-col items-center justify-center px-4 py-10 text-center">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-stone-200/90 shadow-xl shadow-stone-900/5 p-8 space-y-5">
+            <div className="w-12 h-12 rounded-2xl bg-stone-900 text-white font-serif text-lg font-semibold flex items-center justify-center mx-auto">
+              FS
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="font-serif text-2xl font-semibold text-stone-900">
+                Precisamos atualizar esta página
+              </h1>
+              <p className="text-xs text-stone-500 leading-relaxed">
+                Uma nova versão da galeria foi publicada ou sua conexão oscilou. Clique abaixo para continuar normalmente de onde parou.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  sessionStorage.removeItem(AUTO_RELOAD_KEY);
+                } catch {}
+                window.location.reload();
+              }}
+              className="w-full py-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold transition-colors"
+            >
+              Recarregar Página
+            </button>
+          </div>
         </div>
       );
     }
