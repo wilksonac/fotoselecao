@@ -36,6 +36,7 @@ service cloud.firestore {
               && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes == 0)
             )
           )
+          && (!('face_credits_balance' in request.resource.data) || request.resource.data.face_credits_balance == 0)
           && !request.resource.data.keys().hasAny([
             'plan_overrides',
             'courtesy_plan',
@@ -77,6 +78,14 @@ service cloud.firestore {
               request.resource.data.photo_credits_balance is int
               && request.resource.data.photo_credits_balance >= 0
               && request.resource.data.photo_credits_balance <= resource.data.photo_credits_balance
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['face_credits_balance', 'face_credits_used'])
+            || (
+              request.resource.data.face_credits_balance is int
+              && request.resource.data.face_credits_balance >= 0
+              && request.resource.data.face_credits_balance <= resource.data.get('face_credits_balance', 0)
             )
           )
         );

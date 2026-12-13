@@ -4,6 +4,7 @@ import { auth, db } from '../lib/firebase';
 import {
   PLAN_LIST,
   CREDIT_PACKS,
+  FACE_CREDIT_PACKS,
   BILLING_MODES,
   FEATURE_LABELS,
   getPhotographerPlan,
@@ -30,6 +31,7 @@ export default function PhotographerProfileModal({
   storageUsedBytes = 0,
   dynamicPlanList = PLAN_LIST,
   dynamicCreditPacks = CREDIT_PACKS,
+  dynamicFaceCreditPacks = FACE_CREDIT_PACKS,
   onSaveProfile,
   onClose
 }) {
@@ -901,6 +903,57 @@ export default function PhotographerProfileModal({
                       className="w-full py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition-colors"
                     >
                       Comprar Créditos
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Pacotes de Créditos de Reconhecimento Facial (agregável a qualquer plano) */}
+            <div className="pt-2 border-t border-stone-200/80">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-800">
+                  🤳 Créditos de Reconhecimento Facial (Busca por Selfie com IA)
+                </h4>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800">
+                  Saldo atual: {effectivePlan.faceCreditsBalance.toLocaleString('pt-BR')} fotos
+                </span>
+              </div>
+              <p className="text-[11px] text-stone-500 mb-2.5">
+                Agregue a qualquer plano (Starter, Pro, Studio, Master ou Créditos). Cada foto indexada consome 1 crédito facial e os créditos nunca expiram.
+              </p>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {(dynamicFaceCreditPacks || FACE_CREDIT_PACKS).map((pack) => (
+                  <div
+                    key={pack.id}
+                    className="p-3.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/40 text-xs flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-stone-900">{pack.credits.toLocaleString('pt-BR')} fotos</span>
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                          {pack.badge}
+                        </span>
+                      </div>
+                      <div className="text-base font-bold text-stone-900 mt-1">{pack.priceLabel}</div>
+                      <div className="text-[10px] text-stone-500 mb-3">{pack.unitCostLabel} · não expira</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        startCheckout({
+                          type: 'face_credits',
+                          id: pack.id,
+                          planId: null,
+                          credits: pack.credits,
+                          label: `Pack Facial ${pack.credits.toLocaleString('pt-BR')} fotos`,
+                          amount: pack.price,
+                          priceLabel: pack.priceLabel
+                        })
+                      }
+                      className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors"
+                    >
+                      Comprar Créditos Faciais
                     </button>
                   </div>
                 ))}

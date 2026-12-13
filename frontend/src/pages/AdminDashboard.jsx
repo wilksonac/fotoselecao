@@ -3322,7 +3322,7 @@ export default function AdminDashboard({
                                           <span className="text-[9px] font-bold uppercase tracking-widest text-stone-400 block">
                                             Reconhecimento Facial (Busca por Selfie)
                                           </span>
-                                          {effectivePlan?.features?.faceRecognition ? (
+                                          {effectivePlan?.features?.faceRecognition && ((effectivePlan?.effectiveFaceQuotaRemaining || 0) > 0 || (evento.rostos_indexados_count || 0) > 0) ? (
                                           <div className="flex items-stretch gap-1.5">
                                             <button
                                               type="button"
@@ -3383,8 +3383,8 @@ export default function AdminDashboard({
                                             )}
                                           </div>
                                           ) : (
-                                            <div className="py-1.5 px-2.5 border border-amber-200 bg-amber-50/70 text-amber-900 rounded-lg sm:rounded text-[10px] font-semibold flex items-center justify-between gap-2">
-                                              <span>🔒 Exclusivo do plano Studio ou Master</span>
+                                            <div className="py-1.5 px-2.5 border border-emerald-200 bg-emerald-50/70 text-emerald-900 rounded-lg sm:rounded text-[10px] font-semibold flex items-center justify-between gap-2">
+                                              <span>🔒 Adquira Créditos Faciais em "Meu Plano" para ativar</span>
                                             </div>
                                           )}
                                         </div>

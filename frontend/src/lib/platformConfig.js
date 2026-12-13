@@ -1,4 +1,4 @@
-import { PLANS, CREDIT_PACKS, WELCOME_BONUS_CREDITS, MB, GB } from './plans';
+import { PLANS, CREDIT_PACKS, FACE_CREDIT_PACKS, WELCOME_BONUS_CREDITS, MB, GB } from './plans';
 
 /**
  * Configuração dinâmica global da plataforma (salva em Firestore: `saas_settings/platform`).
@@ -64,6 +64,14 @@ export function buildDefaultPlatformConfig() {
       credits: pack.credits,
       price: pack.price,
       tagline: pack.tagline
+    })),
+    faceCreditPacks: FACE_CREDIT_PACKS.map((pack) => ({
+      id: pack.id,
+      name: pack.name,
+      badge: pack.badge,
+      credits: pack.credits,
+      price: pack.price,
+      tagline: pack.tagline
     }))
   };
 }
@@ -121,10 +129,29 @@ export function mergePlatformConfig(remote = null) {
     };
   });
 
+  const remoteFacePacks = Array.isArray(remote.faceCreditPacks) && remote.faceCreditPacks.length > 0
+    ? remote.faceCreditPacks
+    : defaults.faceCreditPacks;
+
+  const mergedFacePacks = remoteFacePacks.map((pack, idx) => {
+    const fallback = defaults.faceCreditPacks[idx] || defaults.faceCreditPacks[0];
+    const credits = Math.max(1, Math.floor(Number(pack?.credits ?? fallback.credits) || 1000));
+    const price = Math.max(0, Number(pack?.price ?? fallback.price) || 0);
+    return {
+      id: String(pack?.id || fallback.id || `face_${idx + 1}`),
+      name: String(pack?.name || fallback.name),
+      badge: String(pack?.badge || ''),
+      credits,
+      price,
+      tagline: String(pack?.tagline || '')
+    };
+  });
+
   return {
     site: mergedSite,
     plans: mergedPlans,
-    creditPacks: mergedPacks
+    creditPacks: mergedPacks,
+    faceCreditPacks: mergedFacePacks
   };
 }
 
@@ -158,11 +185,21 @@ export function resolveDynamicCatalog(config) {
     };
   });
 
+  const faceCreditPacks = safe.faceCreditPacks.map((pack) => {
+    const unitCost = pack.credits > 0 ? pack.price / pack.credits : 0;
+    return {
+      ...pack,
+      priceLabel: formatBrlPrice(pack.price),
+      unitCostLabel: `R$ ${unitCost.toFixed(3).replace('.', ',')} / foto`
+    };
+  });
+
   return {
     site: safe.site,
     plansMap,
     planList,
     creditPacks,
+    faceCreditPacks,
     welcomeBonusCredits: safe.site.welcomeBonusCredits
   };
 }

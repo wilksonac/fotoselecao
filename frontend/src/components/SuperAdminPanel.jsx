@@ -10,6 +10,7 @@ import {
   BILLING_MODES,
   BILLING_MODE_LIST,
   CREDIT_PACKS,
+  FACE_CREDIT_PACKS,
   FEATURE_LABELS,
   MB,
   GB,
@@ -80,6 +81,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
   const [customStorageGb, setCustomStorageGb] = useState({});
   const [customMaxGalleries, setCustomMaxGalleries] = useState({});
   const [customCreditsInput, setCustomCreditsInput] = useState({});
+  const [customFaceCreditsInput, setCustomFaceCreditsInput] = useState({});
   const [toast, setToast] = useState(null);
 
   const showToast = (message, type = 'success') => {
@@ -431,6 +433,42 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     }
   };
 
+  const handleAddFaceCredits = async (photographer, amount) => {
+    if (!db || !amount) return;
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        face_credits_balance: increment(Math.round(amount)),
+        updated_at: new Date().toISOString()
+      });
+      showToast(`+${amount.toLocaleString('pt-BR')} créditos faciais adicionados para ${photographer.studio_name || photographer.email}!`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao adicionar créditos faciais:', err);
+      showToast('Erro ao adicionar créditos faciais.', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleSetExactFaceCredits = async (photographer) => {
+    if (!db) return;
+    const raw = customFaceCreditsInput[photographer.id];
+    const val = Math.max(0, Math.floor(Number(raw) || 0));
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        face_credits_balance: val,
+        updated_at: new Date().toISOString()
+      });
+      showToast(`Saldo facial de ${photographer.studio_name || photographer.email} definido para ${val.toLocaleString('pt-BR')} créditos.`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao definir saldo facial:', err);
+      showToast('Erro ao definir saldo facial.', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
   const handleResetOverrides = async (photographer) => {
     if (!db) return;
     const basePlan = PLANS[photographer.plan] || PLANS.starter;
@@ -689,7 +727,12 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       const targetPhotographer = photographers.find((p) => p.id === payment.photographer_id);
       const nowIso = new Date().toISOString();
 
-      if (payment.type === 'credits' && Number(payment.credits_amount) > 0) {
+      if (payment.type === 'face_credits' && Number(payment.credits_amount) > 0) {
+        await updateDoc(doc(db, 'photographers', payment.photographer_id), {
+          face_credits_balance: increment(Math.round(Number(payment.credits_amount))),
+          updated_at: nowIso
+        });
+      } else if (payment.type === 'credits' && Number(payment.credits_amount) > 0) {
         const currentMode = targetPhotographer?.billing_mode || 'storage';
         const currentPlan = targetPhotographer?.plan || 'starter';
         const nextMode = currentMode === 'storage' && currentPlan === 'starter' ? 'credits' : currentMode === 'storage' ? 'hybrid' : currentMode;
@@ -1220,6 +1263,9 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                         <span>
                           🎟️ <strong className="text-stone-800">{effective.creditsBalance.toLocaleString('pt-BR')}</strong> créd.
                         </span>
+                        <span>
+                          🤳 <strong className="text-emerald-700">{effective.faceCreditsBalance.toLocaleString('pt-BR')}</strong> faciais
+                        </span>
                         <span className="inline-flex items-center gap-2">
                           <span>
                             Storage: <strong className="text-stone-800">{formatBytes(usedBytes)}</strong> /{' '}
@@ -1482,6 +1528,61 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                             className="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-semibold"
                           >
                             Definir Saldo
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Créditos de Reconhecimento Facial (AWS Rekognition — agregável a qualquer plano) */}
+                    <div className="bg-emerald-50/50 rounded-xl p-4 border border-emerald-200/80 space-y-3">
+                      <div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-950">
+                          🤳 Créditos de Reconhecimento Facial (AWS Rekognition)
+                        </h4>
+                        <p className="text-[11px] text-emerald-800">
+                          Saldo atual: <strong>{effective.faceCreditsBalance.toLocaleString('pt-BR')} créditos faciais</strong> · Já indexadas: {effective.faceCreditsUsed.toLocaleString('pt-BR')} fotos (1 foto = 1 crédito facial · agregável a qualquer plano)
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => handleAddFaceCredits(p, 100)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-950 text-[11px] font-bold"
+                        >
+                          +100 (Teste)
+                        </button>
+                        {FACE_CREDIT_PACKS.map((pack) => (
+                          <button
+                            key={pack.id}
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleAddFaceCredits(p, pack.credits)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-950 text-[11px] font-bold"
+                          >
+                            +{pack.credits.toLocaleString('pt-BR')} ({pack.priceLabel})
+                          </button>
+                        ))}
+
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          <input
+                            type="number"
+                            min="0"
+                            value={customFaceCreditsInput[p.id] ?? ''}
+                            onChange={(e) =>
+                              setCustomFaceCreditsInput((prev) => ({ ...prev, [p.id]: e.target.value }))
+                            }
+                            placeholder="Saldo facial"
+                            className="w-28 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleSetExactFaceCredits(p)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold"
+                          >
+                            Definir Facial
                           </button>
                         </div>
                       </div>

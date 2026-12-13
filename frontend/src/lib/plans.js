@@ -104,6 +104,53 @@ export const CREDIT_PACKS = [
 ];
 
 /**
+ * Pacotes de Créditos de Reconhecimento Facial (AWS Rekognition — 1 foto indexada = 1 crédito facial).
+ * Pode ser agregado a qualquer plano (Starter, Pro, Studio, Master ou Créditos). Não expira.
+ */
+export const FACE_CREDIT_PACKS = [
+  {
+    id: 'face_1000',
+    name: 'Facial 1.000',
+    credits: 1000,
+    price: 19.9,
+    priceLabel: 'R$ 19,90',
+    unitCostLabel: 'R$ 0,020 / foto',
+    badge: 'Inicial',
+    tagline: 'Ideal para 1 evento ou ensaio com busca por selfie'
+  },
+  {
+    id: 'face_3000',
+    name: 'Facial 3.000',
+    credits: 3000,
+    price: 49.9,
+    priceLabel: 'R$ 49,90',
+    unitCostLabel: 'R$ 0,017 / foto',
+    badge: 'Mais Vendido',
+    tagline: 'Perfeito para casamentos e festas grandes'
+  },
+  {
+    id: 'face_5000',
+    name: 'Facial 5.000',
+    credits: 5000,
+    price: 79.9,
+    priceLabel: 'R$ 79,90',
+    unitCostLabel: 'R$ 0,016 / foto',
+    badge: 'Eventos',
+    tagline: 'Ótimo custo-benefício para formaturas'
+  },
+  {
+    id: 'face_15000',
+    name: 'Facial 15.000',
+    credits: 15000,
+    price: 199.9,
+    priceLabel: 'R$ 199,90',
+    unitCostLabel: 'R$ 0,013 / foto',
+    badge: 'Estúdio',
+    tagline: 'Alto volume para produtoras e grandes turmas'
+  }
+];
+
+/**
  * Planos Mensais por Espaço na Nuvem (referência 50% do Alboom Proof Gallery).
  */
 export const PLANS = {
@@ -259,6 +306,10 @@ export function getPhotographerCreditsBalance(profile) {
   return Math.max(0, Math.floor(Number(profile?.photo_credits_balance) || 0));
 }
 
+export function getPhotographerFaceCreditsBalance(profile) {
+  return Math.max(0, Math.floor(Number(profile?.face_credits_balance) || 0));
+}
+
 export function getCourtesyStatus(profile) {
   const rawUntil = profile?.courtesy_until;
   if (!rawUntil) {
@@ -318,6 +369,8 @@ export function getPhotographerPlan(profile, dynamicPlansMap = null) {
       ? 999
       : base.maxActiveGalleries;
 
+  const faceCreditsBalance = getPhotographerFaceCreditsBalance(profile);
+  const faceCreditsUsed = Math.max(0, Math.floor(Number(profile?.face_credits_used) || 0));
   const courtesyFaceLimit =
     courtesy.active && Number(profile?.courtesy_face_limit) > 0
       ? Math.floor(Number(profile.courtesy_face_limit))
@@ -326,6 +379,32 @@ export function getPhotographerPlan(profile, dynamicPlansMap = null) {
   const courtesyFaceRemaining =
     courtesyFaceLimit !== null ? Math.max(0, courtesyFaceLimit - courtesyFaceUsed) : null;
 
+  const resolvedFeatures = {
+    ...baseFeatures,
+    ...featureOverrides
+  };
+  // Qualquer fotógrafo com saldo de Créditos Faciais pode usar o Reconhecimento Facial
+  if (faceCreditsBalance > 0) {
+    resolvedFeatures.faceRecognition = true;
+  }
+
+  // Cota efetiva de fotos que ainda podem ser indexadas na AWS Rekognition:
+  // - Se tiver créditos faciais (> 0), usa faceCreditsBalance (ou soma com cota de cortesia)
+  // - Se estiver em cortesia com limite facial definido, respeita courtesyFaceRemaining
+  // - Caso contrário, exige créditos faciais (0 se não tiver)
+  const effectiveFaceQuotaLimit =
+    faceCreditsBalance > 0
+      ? faceCreditsBalance + (courtesyFaceRemaining || 0)
+      : courtesyFaceLimit !== null
+      ? courtesyFaceLimit
+      : 0;
+  const effectiveFaceQuotaRemaining =
+    faceCreditsBalance > 0
+      ? faceCreditsBalance + (courtesyFaceRemaining || 0)
+      : courtesyFaceRemaining !== null
+      ? courtesyFaceRemaining
+      : 0;
+
   return {
     ...base,
     storedPlanId,
@@ -333,15 +412,16 @@ export function getPhotographerPlan(profile, dynamicPlansMap = null) {
     courtesyFaceLimit,
     courtesyFaceUsed,
     courtesyFaceRemaining,
+    faceCreditsBalance,
+    faceCreditsUsed,
+    effectiveFaceQuotaLimit,
+    effectiveFaceQuotaRemaining,
     billingMode,
     creditsBalance: getPhotographerCreditsBalance(profile),
     creditsUsed: Math.max(0, Math.floor(Number(profile?.photo_credits_used) || 0)),
     storageLimitBytes,
     maxActiveGalleries,
-    features: {
-      ...baseFeatures,
-      ...featureOverrides
-    }
+    features: resolvedFeatures
   };
 }
 
@@ -414,6 +494,8 @@ export function createDefaultPhotographerProfile({
     billing_mode: resolvedMode,
     photo_credits_balance: initialCredits,
     photo_credits_used: 0,
+    face_credits_balance: 0,
+    face_credits_used: 0,
     storage_used_bytes: 0,
     storage_limit_bytes: initialStorageLimit,
     requires_email_verification: Boolean(requiresEmailVerification),

@@ -3378,6 +3378,28 @@ export default function App() {
     return { deleted, total, errors };
   };
 
+  // Helper para debitar cota de Reconhecimento Facial (usa cortesia primeiro, depois saldo de Créditos Faciais)
+  const consumeFaceRecognitionQuota = (count) => {
+    const qty = Math.max(0, Math.floor(Number(count) || 0));
+    if (qty <= 0 || !db || !currentUser?.uid) return;
+    const courtesyRem = effectivePlan.courtesyFaceRemaining || 0;
+    const fromCourtesy = Math.min(qty, courtesyRem);
+    const fromPaidFaceCredits = Math.min(qty - fromCourtesy, effectivePlan.faceCreditsBalance || 0);
+    const updates = { updated_at: new Date().toISOString() };
+    if (fromCourtesy > 0) {
+      updates.courtesy_face_used = increment(fromCourtesy);
+    }
+    if (fromPaidFaceCredits > 0) {
+      updates.face_credits_balance = increment(-fromPaidFaceCredits);
+      updates.face_credits_used = increment(fromPaidFaceCredits);
+    }
+    if (fromCourtesy > 0 || fromPaidFaceCredits > 0) {
+      updateDoc(doc(db, 'photographers', currentUser.uid), updates).catch((err) =>
+        console.warn('[FACE CREDITS] Erro ao debitar créditos faciais:', err)
+      );
+    }
+  };
+
   // Salvar lote de contagens de rostos indexados na AWS Rekognition durante o upload
   const handleSaveFaceDescriptorsBatch = async (eventId, newCountsMap = {}) => {
     if (!db || !eventId || !newCountsMap || Object.keys(newCountsMap).length === 0) return;
@@ -3388,11 +3410,8 @@ export default function App() {
       const merged = { ...existing, ...newCountsMap };
       await faceMod.saveIndexedFaceMeta(db, eventId, merged);
 
-      if (newlyAddedCount > 0 && effectivePlan.courtesyFaceLimit !== null && currentUser?.uid) {
-        updateDoc(doc(db, 'photographers', currentUser.uid), {
-          courtesy_face_used: increment(newlyAddedCount),
-          updated_at: new Date().toISOString()
-        }).catch((err) => console.warn('[FACE COURTESY] Erro ao contabilizar cota facial:', err));
+      if (newlyAddedCount > 0) {
+        consumeFaceRecognitionQuota(newlyAddedCount);
       }
     } catch (err) {
       console.warn('[FACE AWS] Erro ao salvar resumo de indexação do upload:', err);
@@ -3431,18 +3450,16 @@ export default function App() {
     let pendingPhotos = activePhotos.filter((p) => existingMap[p.id] === undefined);
     let courtesyCapReached = false;
 
-    // Respeita limite de fotos para Reconhecimento Facial configurado na cortesia pelo Super Admin
-    if (effectivePlan.courtesyFaceLimit !== null) {
-      const remainingFaceQuota = effectivePlan.courtesyFaceRemaining ?? 0;
-      if (remainingFaceQuota <= 0 && pendingPhotos.length > 0) {
-        throw new Error(
-          `Limite de ${effectivePlan.courtesyFaceLimit} fotos para Reconhecimento Facial da sua cortesia atingido. Faça upgrade para o plano Studio/Master ou fale com o suporte para liberar mais fotos.`
-        );
-      }
-      if (pendingPhotos.length > remainingFaceQuota) {
-        pendingPhotos = pendingPhotos.slice(0, remainingFaceQuota);
-        courtesyCapReached = true;
-      }
+    // Respeita saldo de Créditos Faciais (+ eventual cota de cortesia) antes de indexar na AWS Rekognition
+    const remainingFaceQuota = effectivePlan.effectiveFaceQuotaRemaining ?? 0;
+    if (remainingFaceQuota <= 0 && pendingPhotos.length > 0) {
+      throw new Error(
+        'Saldo de Créditos de Reconhecimento Facial insuficiente (0 fotos restantes). Adquira um pacote de Créditos Faciais em "Meu Plano" para indexar esta galeria.'
+      );
+    }
+    if (pendingPhotos.length > remainingFaceQuota) {
+      pendingPhotos = pendingPhotos.slice(0, remainingFaceQuota);
+      courtesyCapReached = true;
     }
 
     if (onProgress) {
@@ -3513,11 +3530,8 @@ export default function App() {
       await faceMod.saveIndexedFaceMeta(db, eventId, updatedMap);
     }
 
-    if (newlyIndexedCount > 0 && effectivePlan.courtesyFaceLimit !== null && currentUser?.uid) {
-      updateDoc(doc(db, 'photographers', currentUser.uid), {
-        courtesy_face_used: increment(newlyIndexedCount),
-        updated_at: new Date().toISOString()
-      }).catch((err) => console.warn('[FACE COURTESY] Erro ao atualizar contador facial:', err));
+    if (newlyIndexedCount > 0) {
+      consumeFaceRecognitionQuota(newlyIndexedCount);
     }
 
     if (fatalError) {
@@ -5025,9 +5039,9 @@ export default function App() {
                 storageLimitBytes={effectivePlan.storageLimitBytes}
                 billingMode={effectivePlan.billingMode}
                 creditsBalance={effectivePlan.creditsBalance}
-                allowFaceRecognition={Boolean(effectivePlan.features.faceRecognition)}
-                faceIndexLimit={effectivePlan.courtesyFaceLimit}
-                faceIndexRemaining={effectivePlan.courtesyFaceRemaining}
+                allowFaceRecognition={Boolean(effectivePlan.features.faceRecognition && (effectivePlan.effectiveFaceQuotaRemaining || 0) > 0)}
+                faceIndexLimit={effectivePlan.effectiveFaceQuotaLimit}
+                faceIndexRemaining={effectivePlan.effectiveFaceQuotaRemaining}
                 onCreateClient={handleAddCliente}
                 onAssignTurmaPhotosBatch={(payload) => handleAssignTurmaPhotosBatch(activeEvent.id, payload)}
                 onUploadSuccess={handleUploadSuccess}
@@ -5110,6 +5124,7 @@ export default function App() {
           storageUsedBytes={storageUsedBytes}
           dynamicPlanList={dynamicCatalog.planList}
           dynamicCreditPacks={dynamicCatalog.creditPacks}
+          dynamicFaceCreditPacks={dynamicCatalog.faceCreditPacks}
           onSaveProfile={handleSavePhotographerProfile}
           onClose={() => setShowProfileModal(false)}
         />

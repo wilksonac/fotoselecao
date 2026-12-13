@@ -83,6 +83,14 @@ export default function SuperAdminPlatformConfigTab({ currentUser, showToast }) 
     });
   };
 
+  const updateFaceCreditPack = (index, field, value) => {
+    setConfig((prev) => {
+      const nextPacks = [...(prev.faceCreditPacks || [])];
+      nextPacks[index] = { ...nextPacks[index], [field]: value };
+      return { ...prev, faceCreditPacks: nextPacks };
+    });
+  };
+
   const handleSave = async () => {
     if (!db) return;
     setSaving(true);
@@ -156,7 +164,8 @@ export default function SuperAdminPlatformConfigTab({ currentUser, showToast }) 
         {[
           { id: 'site', label: '🌐 Site, Contatos & Cadastro' },
           { id: 'plans', label: '📦 Planos Mensais (4)' },
-          { id: 'credits', label: '🎟️ Pacotes de Créditos (4)' }
+          { id: 'credits', label: '🎟️ Pacotes de Fotos (4)' },
+          { id: 'face_credits', label: '🤳 Pacotes Faciais (4)' }
         ].map((tab) => (
           <button
             key={tab.id}
@@ -571,6 +580,96 @@ export default function SuperAdminPlatformConfigTab({ currentUser, showToast }) 
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* SUB-ABA 4: PACOTES DE RECONHECIMENTO FACIAL */}
+      {subTab === 'face_credits' && (
+        <div className="space-y-4">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-900">
+            <strong>💡 Custo AWS Rekognition:</strong> ~US$ 1,00 por 1.000 fotos indexadas (~R$ 6,50–7,50 com IOF). Mantenha o preço acima do custo para garantir lucro líquido em qualquer volume!
+          </div>
+          <div className="grid md:grid-cols-2 gap-5">
+            {(config.faceCreditPacks || []).map((pack, idx) => {
+              const unitCost = pack.credits > 0 ? pack.price / pack.credits : 0;
+              return (
+                <div
+                  key={pack.id || idx}
+                  className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3.5 shadow-xs"
+                >
+                  <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">
+                        Pacote Facial #{idx + 1}
+                      </span>
+                      <h3 className="font-serif text-xl font-semibold text-stone-900">{pack.name}</h3>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-sm font-bold text-stone-900">{formatBrlPrice(pack.price)}</div>
+                      <div className="text-[11px] text-emerald-700 font-medium">
+                        R$ {unitCost.toFixed(3).replace('.', ',')} / foto
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">Nome</label>
+                      <input
+                        type="text"
+                        value={pack.name}
+                        onChange={(e) => updateFaceCreditPack(idx, 'name', e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">Selo / Badge</label>
+                      <input
+                        type="text"
+                        value={pack.badge}
+                        onChange={(e) => updateFaceCreditPack(idx, 'badge', e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">Qtd. Fotos Indexáveis</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={pack.credits}
+                        onChange={(e) => updateFaceCreditPack(idx, 'credits', parseInt(e.target.value, 10) || 1)}
+                        className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">Preço (R$)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={pack.price}
+                        onChange={(e) => updateFaceCreditPack(idx, 'price', parseFloat(e.target.value) || 0)}
+                        className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">Descrição curta</label>
+                    <input
+                      type="text"
+                      value={pack.tagline}
+                      onChange={(e) => updateFaceCreditPack(idx, 'tagline', e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

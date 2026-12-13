@@ -1335,10 +1335,10 @@ const compressImage = (file, highQuality = false) => {
                   }`}>
                     {faceIndexRemaining !== null
                       ? faceIndexRemaining <= 0
-                        ? `Limite da cortesia atingido (${faceIndexLimit} fotos)`
+                        ? 'Sem créditos faciais — recarregue em Meu Plano'
                         : batchFaceIndex
-                        ? `Ativo (AWS): ${faceIndexRemaining} de ${faceIndexLimit} fotos restantes na cortesia`
-                        : `Cortesia: ${faceIndexRemaining} de ${faceIndexLimit} fotos disponíveis`
+                        ? `Ativo (AWS): ${faceIndexRemaining.toLocaleString('pt-BR')} créditos faciais disponíveis`
+                        : `Saldo facial: ${faceIndexRemaining.toLocaleString('pt-BR')} fotos disponíveis`
                       : batchFaceIndex
                       ? 'Ativo: AWS Rekognition (Alta Precisão)'
                       : 'Desligado (você pode indexar depois na galeria)'}
@@ -1351,8 +1351,8 @@ const compressImage = (file, highQuality = false) => {
                       🔒 Reconhecimento Facial (Busca por Selfie)
                     </span>
                   </div>
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded border bg-amber-50 border-amber-200 text-amber-800">
-                    Disponível no plano Studio ou Master
+                  <span className="text-[10px] font-medium px-2 py-0.5 rounded border bg-emerald-50 border-emerald-200 text-emerald-800">
+                    Agregue Créditos Faciais em "Meu Plano"
                   </span>
                 </>
               )}

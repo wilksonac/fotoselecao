@@ -129,7 +129,7 @@ export default function PhotographerAuthPortal({
   isSubmitting = false
 }) {
   const catalog = useMemo(() => resolveDynamicCatalog(platformConfig), [platformConfig]);
-  const { site, plansMap, planList, creditPacks, welcomeBonusCredits } = catalog;
+  const { site, plansMap, planList, creditPacks, faceCreditPacks, welcomeBonusCredits } = catalog;
   const starterPlan = plansMap.starter;
   const allowMonthly = site.showMonthlyPlans !== false;
   const allowCredits = site.showCreditPacks !== false;
@@ -1078,36 +1078,116 @@ export default function PhotographerAuthPortal({
             Assine um plano mensal por espaço na nuvem ou compre créditos avulsos sem mensalidade que nunca expiram.
           </p>
 
-          {/* Toggle Planos Mensais vs Créditos */}
-          {allowMonthly && allowCredits && (
-          <div className="inline-flex p-1.5 rounded-2xl bg-stone-200/70 border border-stone-200 mt-7">
+          {/* Toggle Planos Mensais vs Créditos vs Reconhecimento Facial */}
+          <div className="inline-flex flex-wrap justify-center p-1.5 rounded-2xl bg-stone-200/70 border border-stone-200 mt-7 gap-1">
+            {allowMonthly && (
+              <button
+                type="button"
+                onClick={() => setPricingTab('monthly')}
+                className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                  pricingTab === 'monthly'
+                    ? 'bg-stone-900 text-white shadow-md'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                Planos Mensais (Nuvem)
+              </button>
+            )}
+            {allowCredits && (
+              <button
+                type="button"
+                onClick={() => setPricingTab('credits')}
+                className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                  pricingTab === 'credits'
+                    ? 'bg-stone-900 text-white shadow-md'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                Créditos de Fotos
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setPricingTab('monthly')}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                pricingTab === 'monthly'
-                  ? 'bg-stone-900 text-white shadow-md'
+              onClick={() => setPricingTab('face')}
+              className={`px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                pricingTab === 'face'
+                  ? 'bg-emerald-700 text-white shadow-md'
                   : 'text-stone-600 hover:text-stone-900'
               }`}
             >
-              Planos Mensais (Nuvem)
-            </button>
-            <button
-              type="button"
-              onClick={() => setPricingTab('credits')}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
-                pricingTab === 'credits'
-                  ? 'bg-stone-900 text-white shadow-md'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Créditos Avulsos (Sem Mensalidade)
+              🤳 Reconhecimento Facial (IA)
             </button>
           </div>
-          )}
         </div>
 
-        {(pricingTab === 'monthly' && allowMonthly) || !allowCredits ? (
+        {pricingTab === 'face' ? (
+          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            {faceCreditPacks.map((pack) => {
+              const isHighlighted = pack.id === 'face_3000';
+              return (
+                <div
+                  key={pack.id}
+                  className={`rounded-3xl p-6 flex flex-col justify-between border transition-all ${
+                    isHighlighted
+                      ? 'bg-emerald-950 text-white border-emerald-900 shadow-2xl shadow-emerald-950/20 xl:-translate-y-1'
+                      : 'bg-white text-stone-800 border-stone-200/90 shadow-sm hover:shadow-md'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="font-serif text-2xl font-semibold">{pack.name}</span>
+                      <span
+                        className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${
+                          isHighlighted
+                            ? 'bg-emerald-400 text-emerald-950'
+                            : 'bg-emerald-50 text-emerald-800'
+                        }`}
+                      >
+                        {pack.badge}
+                      </span>
+                    </div>
+                    <p className={`text-xs mb-5 min-h-[32px] ${isHighlighted ? 'text-emerald-200' : 'text-stone-500'}`}>
+                      {pack.tagline}
+                    </p>
+                    <div className="mb-6 pb-5 border-b border-current/10">
+                      <span className="text-3xl font-bold">{pack.priceLabel}</span>
+                      <span className={`block text-xs mt-1 ${isHighlighted ? 'text-emerald-300' : 'text-stone-500'}`}>
+                        {pack.credits.toLocaleString('pt-BR')} fotos indexadas • <strong>{pack.unitCostLabel}</strong>
+                      </span>
+                    </div>
+
+                    <ul className="space-y-2.5 mb-8 text-xs">
+                      <li className="flex items-start gap-2">
+                        <span className={isHighlighted ? 'text-emerald-400 font-bold' : 'text-emerald-600 font-bold'}>✓</span>
+                        <span className={isHighlighted ? 'text-emerald-100' : 'text-stone-600'}>Agregue a qualquer plano</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className={isHighlighted ? 'text-emerald-400 font-bold' : 'text-emerald-600 font-bold'}>✓</span>
+                        <span className={isHighlighted ? 'text-emerald-100' : 'text-stone-600'}>Créditos faciais nunca expiram</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <span className={isHighlighted ? 'text-emerald-400 font-bold' : 'text-emerald-600 font-bold'}>✓</span>
+                        <span className={isHighlighted ? 'text-emerald-100' : 'text-stone-600'}>Busca por selfie com IA (AWS)</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => focusAuthMode('register', allowMonthly ? 'storage' : 'credits')}
+                    className={`w-full py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                      isHighlighted
+                        ? 'bg-emerald-400 hover:bg-emerald-300 text-emerald-950'
+                        : 'bg-stone-900 hover:bg-stone-800 text-white'
+                    }`}
+                  >
+                    Criar Conta e Ativar Facial
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (pricingTab === 'monthly' && allowMonthly) || !allowCredits ? (
           <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-5">
             {planList.map((plan) => {
               const isHighlighted = plan.id === 'pro';
