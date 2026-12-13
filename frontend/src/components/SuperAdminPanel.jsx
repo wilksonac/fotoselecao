@@ -9,7 +9,8 @@ import {
   GB,
   getPhotographerPlan,
   formatBytes,
-  getStorageUsagePercent
+  getStorageUsagePercent,
+  isSuperAdminEmail
 } from '../lib/plans';
 
 const FREE_R2_QUOTA_BYTES = 10 * GB;
@@ -78,6 +79,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((p) => !isSuperAdminEmail(p.email))
           .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
         setPhotographers(list);
         setLoading(false);
@@ -349,13 +351,15 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBack}
-          className="self-start sm:self-auto px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold transition-colors"
-        >
-          ← Voltar ao Meu Painel
-        </button>
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="self-start sm:self-auto px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold transition-colors"
+          >
+            ← Voltar ao Meu Painel
+          </button>
+        )}
       </div>
 
       {/* KPI Cards */}

@@ -288,7 +288,7 @@ export default function App() {
 
   // Sincroniza o perfil do fotógrafo autenticado (`photographers/{uid}`) em tempo real
   useEffect(() => {
-    if (!db || !currentUser?.uid) {
+    if (!db || !currentUser?.uid || isSuperAdminEmail(currentUser?.email)) {
       setPhotographerProfile(null);
       return;
     }
@@ -379,7 +379,7 @@ export default function App() {
 
   // Sincroniza Clientes, Eventos e Logs isolados estritamente pelo fotógrafo autenticado (`photographer_id`)
   useEffect(() => {
-    if (!db || !isAdminAuthenticated || !currentUser?.uid) {
+    if (!db || !isAdminAuthenticated || !currentUser?.uid || isSuperAdminEmail(currentUser?.email)) {
       setClientes([]);
       setEventos([]);
       setActivityLogs([]);
@@ -4633,6 +4633,54 @@ export default function App() {
     );
   }
 
+  if (isSuperAdminEmail(currentUser?.email)) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] text-stone-800 flex flex-col font-sans selection:bg-stone-200">
+        <header className="sticky top-0 z-[50] bg-white/95 backdrop-blur-md border-b border-stone-200/80 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-stone-900 text-white flex items-center justify-center font-serif text-sm font-semibold shadow-sm">
+              FS
+            </div>
+            <div>
+              <h1 className="font-serif text-base sm:text-lg font-semibold text-stone-900 leading-tight">
+                FOTOSELECAO
+              </h1>
+              <p className="text-[10px] text-amber-700 uppercase tracking-widest font-bold leading-none">
+                👑 Painel Super Admin
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:inline text-xs text-stone-500 font-medium">
+              {currentUser?.email}
+            </span>
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              className="px-3.5 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors"
+            >
+              Sair
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-grow flex flex-col w-full">
+          <Suspense
+            fallback={
+              <div className="w-full max-w-5xl mx-auto py-24 flex flex-col items-center justify-center text-stone-500 gap-3">
+                <div className="w-7 h-7 border-2 border-stone-300 border-t-stone-800 rounded-full animate-spin" />
+                <span className="text-[11px] uppercase tracking-widest font-semibold">Carregando Super Admin...</span>
+              </div>
+            }
+          >
+            <SuperAdminPanel currentUser={currentUser} />
+          </Suspense>
+        </main>
+      </div>
+    );
+  }
+
   const studioDisplayName = photographerProfile?.studio_name || photographerProfile?.nome || 'Meu Estúdio';
   const studioBrandColor = photographerProfile?.brand_color || '#1c1917';
   const storagePct = getStorageUsagePercent(storageUsedBytes, effectivePlan.storageLimitBytes);
@@ -4695,20 +4743,6 @@ export default function App() {
             </span>
           </button>
 
-          {isSuperAdminEmail(currentUser?.email) && (
-            <button
-              type="button"
-              onClick={() => setActiveTab(activeTab === 'superadmin' ? 'admin' : 'superadmin')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                activeTab === 'superadmin'
-                  ? 'bg-stone-900 text-white'
-                  : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300'
-              }`}
-            >
-              {activeTab === 'superadmin' ? '← Meu Painel' : '👑 Super Admin'}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
@@ -4728,7 +4762,7 @@ export default function App() {
       </header>
 
       <main className="flex-grow flex flex-col w-full">
-        {!isSuperAdminEmail(currentUser?.email) && photographerProfile?.account_status === 'suspended' ? (
+        {photographerProfile?.account_status === 'suspended' ? (
           <div className="w-full max-w-lg mx-auto my-16 px-4">
             <div className="bg-white border border-red-200 rounded-2xl p-8 text-center shadow-sm">
               <div className="text-3xl mb-3">⛔</div>
@@ -4745,17 +4779,6 @@ export default function App() {
               </button>
             </div>
           </div>
-        ) : isSuperAdminEmail(currentUser?.email) && activeTab === 'superadmin' ? (
-          <Suspense
-            fallback={
-              <div className="w-full max-w-5xl mx-auto py-24 flex flex-col items-center justify-center text-stone-500 gap-3">
-                <div className="w-7 h-7 border-2 border-stone-300 border-t-stone-800 rounded-full animate-spin" />
-                <span className="text-[11px] uppercase tracking-widest font-semibold">Carregando Super Admin...</span>
-              </div>
-            }
-          >
-            <SuperAdminPanel currentUser={currentUser} onBack={() => setActiveTab('admin')} />
-          </Suspense>
         ) : activeTab === 'uploader' && activeEvent ? (
           <div className="w-full flex flex-col items-center justify-center py-6 px-4 animate-scale-in">
             <div className="w-full max-w-2xl bg-white border border-stone-200 border-b-0 rounded-t-xl px-6 py-4 flex items-center justify-between">
