@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 
 import { uploadBlobToR2 } from '../lib/r2Storage';
+import { indexPhotoFaceAws } from '../lib/faceRecognition';
 
 const formatBytes = (bytes, decimals = 2) => {
   if (bytes === 0) return '0 Bytes';
@@ -565,8 +566,7 @@ const compressImage = (file, highQuality = false) => {
         if (faceIndexRemaining !== null) {
           indexedFacesSessionRef.current += 1;
         }
-        facePromise = import('../lib/faceRecognition')
-          .then((faceMod) => faceMod.indexPhotoFaceAws(eventId, item.id, item.file || fileToUpload, { maxDim: 1600 }))
+        facePromise = indexPhotoFaceAws(eventId, item.id, item.file || fileToUpload, { maxDim: 1600 })
           .catch((err) => {
             if (faceIndexRemaining !== null) {
               indexedFacesSessionRef.current = Math.max(0, indexedFacesSessionRef.current - 1);

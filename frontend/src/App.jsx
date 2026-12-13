@@ -6,6 +6,7 @@ const PhotoVirtualGrid = lazy(() => import('./components/PhotoVirtualGrid'));
 import PhotographerAuthPortal from './components/PhotographerAuthPortal';
 import PhotographerProfileModal from './components/PhotographerProfileModal';
 import EmailVerificationScreen from './components/EmailVerificationScreen';
+import * as faceMod from './lib/faceRecognition';
 import {
   getPhotographerPlan,
   createDefaultPhotographerProfile,
@@ -3368,8 +3369,8 @@ export default function App() {
 
     // Remove também eventuais vetores faciais (LGPD) ao liberar o Storage
     if (db && (targetEvent.reconhecimento_facial_ativo || (targetEvent.rostos_indexados_count || 0) > 0)) {
-      import('./lib/faceRecognition')
-        .then((m) => m.clearEventFaceIndex(db, eventId))
+      faceMod
+        .clearEventFaceIndex(db, eventId)
         .catch((err) => console.warn('[FACE] Erro ao limpar índice facial na purga:', err));
     }
 
@@ -3409,7 +3410,6 @@ export default function App() {
   const handleSaveFaceDescriptorsBatch = async (eventId, newCountsMap = {}) => {
     if (!db || !eventId || !newCountsMap || Object.keys(newCountsMap).length === 0) return;
     try {
-      const faceMod = await import('./lib/faceRecognition');
       const existing = await faceMod.loadIndexedFaceMeta(db, eventId);
       const newlyAddedCount = Object.keys(newCountsMap).filter((pid) => existing[pid] === undefined).length;
       const merged = { ...existing, ...newCountsMap };
@@ -3428,8 +3428,7 @@ export default function App() {
     const targetEvent = eventos.find((e) => e.id === eventId);
     if (!targetEvent || !db) return { indexed: 0, total: 0, facesFound: 0, cancelled: false };
 
-    const faceMod = await import('./lib/faceRecognition');
-    if (onProgress) onProgress({ processed: 0, total: 0, facesFound: 0, statusText: 'Verificando conexão com AWS Rekognition...' });
+    if (onProgress) onProgress({ processed: 0, total: 0, facesFound: 0, statusText: 'Preparando reconhecimento facial...' });
 
     const status = await faceMod.checkRekognitionStatus();
     if (!status?.configured) {
@@ -3549,7 +3548,6 @@ export default function App() {
   // Limpar índice facial de uma galeria (LGPD)
   const handleClearEventFaces = async (eventId) => {
     if (!db || !eventId) return;
-    const faceMod = await import('./lib/faceRecognition');
     await faceMod.clearEventFaceIndex(db, eventId);
   };
 
@@ -4775,7 +4773,6 @@ export default function App() {
               }
               isTurmaMode={isPrivateTurmaMode}
               onSearchFacesByImage={async (faceImageDataUrl, threshold) => {
-                const faceMod = await import('./lib/faceRecognition');
                 return faceMod.searchEventFacesAws(matchedEvent.id, faceImageDataUrl, threshold);
               }}
               isDemo={!isPrivateTurmaMode && (!matchedEvent.fotos || matchedEvent.fotos.length === 0)}

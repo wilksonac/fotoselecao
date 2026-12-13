@@ -7992,7 +7992,7 @@ function FaceIndexingModal({ data, onClose, onStart }) {
     processed: data?.indexedCount || 0,
     total: data?.totalPhotos || 0,
     facesFound: 0,
-    statusText: 'Pronto para iniciar a análise facial no seu computador (custo R$ 0,00).'
+    statusText: ''
   });
   const [result, setResult] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -8037,7 +8037,7 @@ function FaceIndexingModal({ data, onClose, onStart }) {
             <span className="text-xl">🤳</span>
             <div>
               <h3 className="font-serif-editorial text-lg leading-tight tracking-wide">
-                {data?.forceReindex ? 'Reindexar via AWS Rekognition' : 'Indexar Rostos (AWS Rekognition)'}
+                {data?.forceReindex ? 'Reindexar Reconhecimento Facial' : 'Reconhecimento Facial'}
               </h3>
               <p className="text-[10px] text-emerald-200 font-mono tracking-wider truncate max-w-xs">
                 {data.galleryTitle} • {data.totalPhotos} fotos
@@ -8079,7 +8079,7 @@ function FaceIndexingModal({ data, onClose, onStart }) {
               <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs text-stone-700 space-y-1">
                 <p className="font-semibold text-stone-900">Como funciona:</p>
                 <p className="text-[11px] leading-relaxed text-stone-600">
-                  As fotos são indexadas via <strong>AWS Rekognition</strong> (alta precisão para crianças, corpo inteiro e grupos) em paralelo, salvando o progresso a cada 24 fotos. Você pode <strong>pausar e retomar</strong> quando quiser.
+                  As fotos são analisadas automaticamente com alta precisão para liberar a busca por selfie aos seus clientes. Você pode <strong>pausar e retomar</strong> quando quiser.
                 </p>
               </div>
 
