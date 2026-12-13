@@ -4723,7 +4723,9 @@ export default function App() {
             </h1>
             <p className="text-[10px] text-stone-400 uppercase tracking-widest leading-none">
               FOTOSELECAO ·{' '}
-              {effectivePlan.billingMode === 'credits'
+              {effectivePlan.courtesy?.active
+                ? `🎁 Cortesia ${effectivePlan.name} (${effectivePlan.courtesy.daysLeft}d)`
+                : effectivePlan.billingMode === 'credits'
                 ? 'Modo Créditos'
                 : effectivePlan.billingMode === 'hybrid'
                 ? `Híbrido · ${effectivePlan.name}`

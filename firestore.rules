@@ -31,7 +31,11 @@ service cloud.firestore {
             'billing_mode',
             'storage_limit_bytes',
             'plan_overrides',
-            'account_status'
+            'account_status',
+            'courtesy_plan',
+            'courtesy_until',
+            'courtesy_note',
+            'plan_expires_at'
           ])
           && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['photo_credits_balance', 'photo_credits_used'])
@@ -77,6 +81,20 @@ service cloud.firestore {
       allow read: if isOwner(resource.data.photographer_id);
       allow create: if true; // Permite registrar acessos e finalizações do cliente
       allow delete: if isOwner(resource.data.photographer_id);
+    }
+    // Configurações de cobrança do SaaS (Chave PIX, titular, WhatsApp do dono)
+    match /saas_settings/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    // Pedidos de assinatura e recarga de créditos dos fotógrafos
+    match /saas_payments/{paymentId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.photographer_id == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.photographer_id == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update, delete: if isSuperAdmin();
     }
   }
 }

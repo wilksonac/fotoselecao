@@ -259,38 +259,67 @@ export function getPhotographerCreditsBalance(profile) {
   return Math.max(0, Math.floor(Number(profile?.photo_credits_balance) || 0));
 }
 
+export function getCourtesyStatus(profile) {
+  const rawUntil = profile?.courtesy_until;
+  if (!rawUntil) {
+    return { active: false, expired: false, daysLeft: 0, untilDate: null, planId: null, note: '' };
+  }
+  const untilMs = new Date(rawUntil).getTime();
+  if (Number.isNaN(untilMs)) {
+    return { active: false, expired: false, daysLeft: 0, untilDate: null, planId: null, note: '' };
+  }
+  const diffMs = untilMs - Date.now();
+  const active = diffMs > 0;
+  const daysLeft = active ? Math.ceil(diffMs / (1000 * 60 * 60 * 24)) : 0;
+  const planId = profile?.courtesy_plan && PLANS[profile.courtesy_plan] ? profile.courtesy_plan : 'pro';
+  return {
+    active,
+    expired: !active,
+    daysLeft,
+    untilDate: new Date(untilMs),
+    planId,
+    note: String(profile?.courtesy_note || '').trim()
+  };
+}
+
 /**
- * Resolve o plano efetivo de um fotógrafo considerando `billing_mode` e overrides manuais no Firestore.
- * No modo `credits` (padrão Selpics), recursos do plano Pro e galerias ilimitadas ficam liberados automaticamente.
+ * Resolve o plano efetivo de um fotógrafo considerando cortesia ativa, `billing_mode` e overrides manuais no Firestore.
+ * - Se houver cortesia ativa (`courtesy_until > agora`), eleva automaticamente para o `courtesy_plan`.
+ * - No modo `credits` (padrão Selpics), recursos do plano Pro e galerias ilimitadas ficam liberados automaticamente.
  */
 export function getPhotographerPlan(profile) {
+  const courtesy = getCourtesyStatus(profile);
   const billingMode = getPhotographerBillingMode(profile);
-  const planId = profile?.plan && PLANS[profile.plan] ? profile.plan : 'starter';
+  const storedPlanId = profile?.plan && PLANS[profile.plan] ? profile.plan : 'starter';
+  const planId = courtesy.active && courtesy.planId ? courtesy.planId : storedPlanId;
   const base = PLANS[planId];
   const overrides = profile?.plan_overrides || {};
   const featureOverrides = overrides.features || {};
 
-  const isCreditsOnly = billingMode === 'credits';
+  const isCreditsOnly = billingMode === 'credits' && !courtesy.active;
   const baseFeatures = isCreditsOnly && planId === 'starter'
     ? PLANS.pro.features
     : base.features;
 
-  const storageLimitBytes =
-    typeof profile?.storage_limit_bytes === 'number' && profile.storage_limit_bytes > 0
-      ? profile.storage_limit_bytes
-      : typeof overrides.storageLimitBytes === 'number' && overrides.storageLimitBytes > 0
-      ? overrides.storageLimitBytes
-      : base.storageLimitBytes;
+  const storageLimitBytes = courtesy.active
+    ? Math.max(base.storageLimitBytes, Number(profile?.storage_limit_bytes) || 0)
+    : typeof profile?.storage_limit_bytes === 'number' && profile.storage_limit_bytes > 0
+    ? profile.storage_limit_bytes
+    : typeof overrides.storageLimitBytes === 'number' && overrides.storageLimitBytes > 0
+    ? overrides.storageLimitBytes
+    : base.storageLimitBytes;
 
   const maxActiveGalleries =
     typeof overrides.maxActiveGalleries === 'number' && overrides.maxActiveGalleries > 0
       ? overrides.maxActiveGalleries
-      : isCreditsOnly
+      : isCreditsOnly || courtesy.active
       ? 999
       : base.maxActiveGalleries;
 
   return {
     ...base,
+    storedPlanId,
+    courtesy,
     billingMode,
     creditsBalance: getPhotographerCreditsBalance(profile),
     creditsUsed: Math.max(0, Math.floor(Number(profile?.photo_credits_used) || 0)),

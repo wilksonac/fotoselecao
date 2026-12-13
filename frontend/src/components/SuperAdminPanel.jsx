@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, updateDoc, deleteField, increment } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, updateDoc, deleteField, increment } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   PLANS,
@@ -54,6 +54,18 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
   const [photographers, setPhotographers] = useState([]);
   const [eventsRaw, setEventsRaw] = useState([]);
   const [clientsRaw, setClientsRaw] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [activeAdminTab, setActiveAdminTab] = useState('photographers'); // 'photographers' | 'payments' | 'billing'
+  const [billingForm, setBillingForm] = useState({
+    pix_key: '',
+    merchant_name: 'FOTOSELECAO',
+    merchant_city: 'BRASIL',
+    whatsapp: ''
+  });
+  const [savingBilling, setSavingBilling] = useState(false);
+  const [processingPaymentId, setProcessingPaymentId] = useState(null);
+  const [courtesyPlanByUid, setCourtesyPlanByUid] = useState({});
+  const [courtesyNoteByUid, setCourtesyNoteByUid] = useState({});
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
@@ -115,10 +127,43 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       }
     );
 
+    const unsubPayments = onSnapshot(
+      collection(db, 'saas_payments'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+        setPayments(list);
+      },
+      (err) => {
+        console.error('[SUPER ADMIN] Erro ao carregar pedidos PIX:', err);
+      }
+    );
+
+    const unsubBilling = onSnapshot(
+      doc(db, 'saas_settings', 'billing'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setBillingForm({
+            pix_key: data.pix_key || '',
+            merchant_name: data.merchant_name || 'FOTOSELECAO',
+            merchant_city: data.merchant_city || 'BRASIL',
+            whatsapp: data.whatsapp || ''
+          });
+        }
+      },
+      (err) => {
+        console.error('[SUPER ADMIN] Erro ao carregar configurações de recebimento:', err);
+      }
+    );
+
     return () => {
       unsubPhotographers();
       unsubEvents();
       unsubClients();
+      unsubPayments();
+      unsubBilling();
     };
   }, []);
 
@@ -178,7 +223,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
         else if (effective.id === 'pro') proCount += 1;
         else starterCount += 1;
 
-        if (!isSuspended) {
+        if (!isSuspended && !effective.courtesy?.active) {
           estimatedMrr += Number(effective.priceMonthly || 0);
         }
       }
@@ -395,6 +440,146 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     }
   };
 
+  const handleGrantCourtesy = async (photographer, days) => {
+    if (!db || !days) return;
+    const chosenPlan = courtesyPlanByUid[photographer.id] || photographer.courtesy_plan || 'pro';
+    const note = String(courtesyNoteByUid[photographer.id] ?? photographer.courtesy_note ?? '').trim();
+    const baseTime =
+      photographer.courtesy_until && new Date(photographer.courtesy_until).getTime() > Date.now()
+        ? new Date(photographer.courtesy_until).getTime()
+        : Date.now();
+    const untilIso = new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
+
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        courtesy_plan: chosenPlan,
+        courtesy_until: untilIso,
+        courtesy_note: note,
+        updated_at: new Date().toISOString()
+      });
+      showToast(
+        `🎁 Cortesia ${PLANS[chosenPlan]?.name || chosenPlan} concedida até ${new Date(untilIso).toLocaleDateString('pt-BR')}!`
+      );
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao conceder cortesia:', err);
+      showToast('Erro ao conceder cortesia. Publique as novas firestore.rules!', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleRevokeCourtesy = async (photographer) => {
+    if (!db) return;
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        courtesy_plan: deleteField(),
+        courtesy_until: deleteField(),
+        courtesy_note: deleteField(),
+        updated_at: new Date().toISOString()
+      });
+      showToast(`Cortesia encerrada para "${photographer.studio_name || photographer.email}".`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao encerrar cortesia:', err);
+      showToast('Erro ao encerrar cortesia.', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleSaveSaasBilling = async (e) => {
+    e.preventDefault();
+    if (!db) return;
+    setSavingBilling(true);
+    try {
+      await setDoc(
+        doc(db, 'saas_settings', 'billing'),
+        {
+          pix_key: billingForm.pix_key.trim(),
+          merchant_name: billingForm.merchant_name.trim() || 'FOTOSELECAO',
+          merchant_city: billingForm.merchant_city.trim() || 'BRASIL',
+          whatsapp: billingForm.whatsapp.trim(),
+          updated_at: new Date().toISOString()
+        },
+        { merge: true }
+      );
+      showToast('Configurações de recebimento PIX salvas com sucesso!');
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao salvar configurações de recebimento:', err);
+      showToast('Erro ao salvar recebimento. Publique as novas firestore.rules!', 'error');
+    } finally {
+      setSavingBilling(false);
+    }
+  };
+
+  const handleApprovePayment = async (payment) => {
+    if (!db || !payment?.photographer_id) return;
+    setProcessingPaymentId(payment.id);
+    try {
+      const targetPhotographer = photographers.find((p) => p.id === payment.photographer_id);
+      const nowIso = new Date().toISOString();
+
+      if (payment.type === 'credits' && Number(payment.credits_amount) > 0) {
+        const currentMode = targetPhotographer?.billing_mode || 'storage';
+        const currentPlan = targetPhotographer?.plan || 'starter';
+        const nextMode = currentMode === 'storage' && currentPlan === 'starter' ? 'credits' : currentMode === 'storage' ? 'hybrid' : currentMode;
+        await updateDoc(doc(db, 'photographers', payment.photographer_id), {
+          photo_credits_balance: increment(Math.round(Number(payment.credits_amount))),
+          billing_mode: nextMode,
+          updated_at: nowIso
+        });
+      } else if (payment.type === 'plan' && payment.plan_id && PLANS[payment.plan_id]) {
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        const currentMode = targetPhotographer?.billing_mode || 'storage';
+        const nextMode = currentMode === 'credits' ? 'hybrid' : currentMode;
+        await updateDoc(doc(db, 'photographers', payment.photographer_id), {
+          plan: payment.plan_id,
+          storage_limit_bytes: PLANS[payment.plan_id].storageLimitBytes,
+          billing_mode: nextMode,
+          plan_expires_at: expiresAt,
+          updated_at: nowIso
+        });
+      }
+
+      await updateDoc(doc(db, 'saas_payments', payment.id), {
+        status: 'approved',
+        approved_at: nowIso,
+        approved_by: currentUser?.email || 'superadmin'
+      });
+
+      showToast(`✅ Pagamento de "${payment.photographer_name}" aprovado e liberado!`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao aprovar pagamento:', err);
+      showToast('Erro ao aprovar pagamento. Verifique as firestore.rules.', 'error');
+    } finally {
+      setProcessingPaymentId(null);
+    }
+  };
+
+  const handleRejectPayment = async (payment) => {
+    if (!db) return;
+    setProcessingPaymentId(payment.id);
+    try {
+      await updateDoc(doc(db, 'saas_payments', payment.id), {
+        status: 'rejected',
+        rejected_at: new Date().toISOString(),
+        rejected_by: currentUser?.email || 'superadmin'
+      });
+      showToast('Pedido recusado.');
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao recusar pagamento:', err);
+      showToast('Erro ao recusar pedido.', 'error');
+    } finally {
+      setProcessingPaymentId(null);
+    }
+  };
+
+  const pendingPaymentsCount = useMemo(
+    () => payments.filter((p) => p.status === 'pending').length,
+    [payments]
+  );
+
   const r2FreePercent = getStorageUsagePercent(globalKpis.totalStorageBytes, FREE_R2_QUOTA_BYTES);
 
   return (
@@ -503,6 +688,203 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
         </div>
       </div>
 
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap gap-2 mb-6">
+        <button
+          type="button"
+          onClick={() => setActiveAdminTab('photographers')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeAdminTab === 'photographers'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+          }`}
+        >
+          👥 Fotógrafos ({globalKpis.totalAccounts})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveAdminTab('payments')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-2 ${
+            activeAdminTab === 'payments'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+          }`}
+        >
+          <span>💰 Pedidos PIX</span>
+          {pendingPaymentsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">
+              {pendingPaymentsCount} pendente{pendingPaymentsCount === 1 ? '' : 's'}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveAdminTab('billing')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeAdminTab === 'billing'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+          }`}
+        >
+          💳 Recebimento & Chave PIX
+        </button>
+      </div>
+
+      {/* TAB: Recebimento & Chave PIX */}
+      {activeAdminTab === 'billing' && (
+        <form
+          onSubmit={handleSaveSaasBilling}
+          className="bg-white border border-stone-200 rounded-2xl p-6 max-w-2xl space-y-4 shadow-xs"
+        >
+          <div>
+            <h2 className="font-serif text-xl font-semibold text-stone-900">
+              Como os fotógrafos vão te pagar (PIX)
+            </h2>
+            <p className="text-xs text-stone-500 mt-1">
+              Com a sua Chave PIX cadastrada, o sistema gera automaticamente um <strong>PIX Copia e Cola</strong> com o valor exato do plano ou pacote de créditos escolhido pelo fotógrafo.
+            </p>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Sua Chave PIX (CPF, CNPJ, E-mail, Telefone ou Aleatória)
+              </label>
+              <input
+                type="text"
+                value={billingForm.pix_key}
+                onChange={(e) => setBillingForm({ ...billingForm, pix_key: e.target.value })}
+                placeholder="ex: wilkson@gmail.com ou 000.000.000-00"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-stone-900/15"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Nome do Titular (aparece no PIX)
+              </label>
+              <input
+                type="text"
+                value={billingForm.merchant_name}
+                onChange={(e) => setBillingForm({ ...billingForm, merchant_name: e.target.value })}
+                placeholder="Seu nome ou empresa"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-stone-900/15"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Cidade (sem acentos, para o código PIX)
+              </label>
+              <input
+                type="text"
+                value={billingForm.merchant_city}
+                onChange={(e) => setBillingForm({ ...billingForm, merchant_city: e.target.value })}
+                placeholder="Ex: SAO PAULO"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-stone-900/15"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Seu WhatsApp para receber comprovantes (com DDD)
+              </label>
+              <input
+                type="text"
+                value={billingForm.whatsapp}
+                onChange={(e) => setBillingForm({ ...billingForm, whatsapp: e.target.value })}
+                placeholder="(11) 99999-9999"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-stone-900/15"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2">
+            <button
+              type="submit"
+              disabled={savingBilling}
+              className="px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition-colors disabled:opacity-50"
+            >
+              {savingBilling ? 'Salvando...' : 'Salvar Dados de Recebimento'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* TAB: Pedidos PIX */}
+      {activeAdminTab === 'payments' && (
+        <div className="space-y-3">
+          {payments.length === 0 ? (
+            <div className="bg-white border border-stone-200 rounded-2xl py-14 text-center text-stone-500 text-sm">
+              Nenhum pedido de assinatura ou recarga de créditos ainda.
+            </div>
+          ) : (
+            payments.map((pay) => {
+              const isPending = pay.status === 'pending';
+              const isApproved = pay.status === 'approved';
+              return (
+                <div
+                  key={pay.id}
+                  className={`bg-white border rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    isPending ? 'border-emerald-300 bg-emerald-50/30' : 'border-stone-200'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm text-stone-900">{pay.photographer_name}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          isPending
+                            ? 'bg-amber-100 text-amber-900'
+                            : isApproved
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        {isPending ? 'Pendente' : isApproved ? '✓ Aprovado' : 'Recusado'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-stone-600 mt-1">
+                      <strong>{pay.item_label}</strong> ·{' '}
+                      <span className="text-emerald-700 font-bold">{formatCurrencyBRL(pay.amount)}</span>
+                    </div>
+                    <div className="text-[11px] text-stone-400 mt-0.5">
+                      {pay.photographer_email} · Solicitado em {formatShortDate(pay.created_at)}
+                    </div>
+                  </div>
+
+                  {isPending && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={processingPaymentId === pay.id}
+                        onClick={() => handleApprovePayment(pay)}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                      >
+                        {processingPaymentId === pay.id ? 'Liberando...' : '✅ Aprovar e Liberar'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processingPaymentId === pay.id}
+                        onClick={() => handleRejectPayment(pay)}
+                        className="px-3 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold transition-colors"
+                      >
+                        Recusar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* TAB: Fotógrafos */}
+      {activeAdminTab === 'photographers' && (
+      <>
       {/* Filters */}
       <div className="bg-white border border-stone-200 rounded-2xl p-4 mb-5 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <input
@@ -591,6 +973,11 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                         {isSelf && (
                           <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold uppercase">
                             Você (Super Admin)
+                          </span>
+                        )}
+                        {effective.courtesy?.active && (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 text-[10px] font-bold uppercase">
+                            🎁 Cortesia {effective.name} ({effective.courtesy.daysLeft}d)
                           </span>
                         )}
                         {isSuspended ? (
@@ -703,6 +1090,69 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                 {/* Expanded Overrides Drawer */}
                 {isExpanded && (
                   <div className="mt-4 pt-4 border-t border-stone-200 space-y-4">
+                    {/* Cortesia / Teste Grátis por Tempo Determinado */}
+                    <div className="bg-purple-50/60 rounded-xl p-4 border border-purple-200/80 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-purple-950">
+                            🎁 Cortesia / Teste Grátis por Tempo Determinado
+                          </h4>
+                          <p className="text-[11px] text-purple-800">
+                            {effective.courtesy?.active
+                              ? `Ativa no plano ${effective.name} até ${effective.courtesy.untilDate?.toLocaleDateString('pt-BR')} (${effective.courtesy.daysLeft} dias restantes)${effective.courtesy.note ? ` · "${effective.courtesy.note}"` : ''}. Ao vencer, volta automaticamente para o plano base.`
+                              : 'Libere acesso gratuito temporário a qualquer plano pago para testes ou parcerias. Ao vencer, retorna ao plano normal automaticamente.'}
+                          </p>
+                        </div>
+
+                        {effective.courtesy?.active && (
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleRevokeCourtesy(p)}
+                            className="px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold"
+                          >
+                            Encerrar Cortesia
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={courtesyPlanByUid[p.id] || p.courtesy_plan || 'pro'}
+                          onChange={(e) =>
+                            setCourtesyPlanByUid((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-purple-300 bg-white text-xs font-semibold text-purple-950"
+                        >
+                          <option value="pro">Cortesia: Pro 5 GB</option>
+                          <option value="studio">Cortesia: Studio 20 GB</option>
+                          <option value="master">Cortesia: Master 70 GB</option>
+                        </select>
+
+                        <input
+                          type="text"
+                          value={courtesyNoteByUid[p.id] ?? p.courtesy_note ?? ''}
+                          onChange={(e) =>
+                            setCourtesyNoteByUid((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          placeholder="Motivo (ex: Teste beta, Parceiro...)"
+                          className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-purple-300 bg-white text-xs"
+                        />
+
+                        {[7, 15, 30, 60, 90].map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleGrantCourtesy(p, days)}
+                            className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-bold"
+                          >
+                            +{days} dias
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     {/* Modo de Cobrança + Recarga de Créditos (Selpics 60% / Híbrido) */}
                     <div className="bg-amber-50/50 rounded-xl p-4 border border-amber-200/80 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -885,6 +1335,8 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
             );
           })}
         </div>
+      )}
+      </>
       )}
     </div>
   );
