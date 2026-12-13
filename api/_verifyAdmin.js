@@ -66,9 +66,17 @@ function isAllowedOrigin(req) {
   const referer = String((req.headers && req.headers.referer) || "").trim().toLowerCase();
   const check = origin || referer;
   if (!check) return true;
+
+  const customOrigins = String(process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (customOrigins.some((allowed) => check.startsWith(allowed))) {
+    return true;
+  }
+
   return (
-    check.startsWith("https://wilksonfotografias.com.br") ||
-    check.startsWith("https://www.wilksonfotografias.com.br") ||
     check.includes(".vercel.app") ||
     check.startsWith("http://localhost:") ||
     check.startsWith("http://127.0.0.1:")

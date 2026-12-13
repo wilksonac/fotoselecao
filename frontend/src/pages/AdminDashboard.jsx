@@ -114,6 +114,10 @@ export default function AdminDashboard({
   clientes = [],
   eventos = [],
   selecoes = [],
+  photographerProfile = null,
+  effectivePlan = null,
+  storageUsedBytes = 0,
+  onOpenProfileModal = null,
   portfolio = [],
   realWeddings = [],
   blogPosts = [],
@@ -346,7 +350,11 @@ export default function AdminDashboard({
 
   // Marca d'água
   const [marcaDaguaAtiva, setMarcaDaguaAtiva] = useState(true);
-  const [marcaDaguaTexto, setMarcaDaguaTexto] = useState('WILKSON FOTOGRAFIAS');
+  const defaultStudioWatermark =
+    photographerProfile?.watermark_text ||
+    photographerProfile?.studio_name?.toUpperCase() ||
+    'FOTOSELECAO';
+  const [marcaDaguaTexto, setMarcaDaguaTexto] = useState(defaultStudioWatermark);
   const [marcaDaguaOpacidade, setMarcaDaguaOpacidade] = useState(30);
   const [marcaDaguaMiniaturas, setMarcaDaguaMiniaturas] = useState(true);
   const [marcaDaguaExpandida, setMarcaDaguaExpandida] = useState(true);
@@ -924,7 +932,7 @@ export default function AdminDashboard({
     setPermitirExtras(false);
     setValorFotoExtra('');
     setMarcaDaguaAtiva(true);
-    setMarcaDaguaTexto('WILKSON FOTOGRAFIAS');
+    setMarcaDaguaTexto(defaultStudioWatermark);
     setMarcaDaguaOpacidade(30);
     setMarcaDaguaMiniaturas(true);
     setMarcaDaguaExpandida(true);
@@ -959,7 +967,7 @@ export default function AdminDashboard({
     setPermitirExtras(!!evento.permitir_extras);
     setValorFotoExtra(evento.valor_foto_extra !== undefined && evento.valor_foto_extra !== null ? String(evento.valor_foto_extra) : '');
     setMarcaDaguaAtiva(evento.marca_dagua_ativa !== undefined ? !!evento.marca_dagua_ativa : true);
-    setMarcaDaguaTexto(evento.marca_dagua_texto || 'WILKSON FOTOGRAFIAS');
+    setMarcaDaguaTexto(evento.marca_dagua_texto || defaultStudioWatermark);
     setMarcaDaguaOpacidade(evento.marca_dagua_opacidade !== undefined ? evento.marca_dagua_opacidade : 30);
     setMarcaDaguaMiniaturas(evento.marca_dagua_miniaturas !== undefined ? !!evento.marca_dagua_miniaturas : true);
     setMarcaDaguaExpandida(evento.marca_dagua_expandida !== undefined ? !!evento.marca_dagua_expandida : true);
@@ -1000,8 +1008,8 @@ export default function AdminDashboard({
   const [sharingClient, setSharingClient] = useState(null);
   const [shareForm, setShareForm] = useState({
     observacoes: '',
-    emailSuporte: 'wilkson@gmail.com',
-    nomeFotografo: 'Wilkson Albuquerque Carvalho',
+    emailSuporte: photographerProfile?.email || contato?.email || '',
+    nomeFotografo: photographerProfile?.studio_name || photographerProfile?.nome || 'FOTOSELECAO',
     prazo: '',
     customMessage: ''
   });
@@ -1132,48 +1140,26 @@ export default function AdminDashboard({
   return (
     <div className="w-full max-w-5xl mx-auto p-3 sm:p-6 bg-white border border-stone-200 rounded-xl shadow-sm text-stone-900 font-sans max-w-full">
       
-      {/* Dashboard Sub Header com Seletor de Módulos */}
+      {/* Dashboard Sub Header */}
       <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between border-b border-stone-150 pb-5 mb-6 gap-4">
         <div>
           <h2 className="font-serif-editorial text-2xl font-light tracking-wide text-stone-900">
-            {activeModule === 'prova' ? '📷 Módulo Prova de Fotos' : '✍️ Conteúdo do Site & Blog'}
+            📷 Painel de Prova de Fotos
           </h2>
           <p className="text-xs text-stone-400 mt-1 uppercase tracking-wider font-semibold">
-            {activeModule === 'prova' 
-              ? 'Gerencie seus clientes, crie novas galerias de fotos e acompanhe as seleções'
-              : 'Gerencie o portfólio, publique casamentos reais e escreva artigos de dicas'}
+            Gerencie seus clientes, crie novas galerias de fotos e acompanhe as seleções
           </p>
         </div>
 
-        {/* Seletor de Módulos (Tabs) */}
-        <div className="flex bg-stone-100 p-0.5 rounded border border-stone-200/50 flex-wrap sm:flex-nowrap gap-0.5">
+        {onOpenProfileModal && (
           <button
-            onClick={() => {
-              setActiveModule('prova');
-              setActiveSubTab('overview');
-            }}
-            className={`px-3 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest transition-all ${
-              activeModule === 'prova'
-                ? 'bg-stone-900 text-white shadow-xs'
-                : 'text-stone-400 hover:text-stone-700'
-            }`}
+            type="button"
+            onClick={onOpenProfileModal}
+            className="px-3.5 py-2 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[10px] font-bold uppercase tracking-widest transition-all shadow-xs"
           >
-            Prova de Fotos
+            ✨ Personalizar Marca & Plano ({effectivePlan?.name || 'Starter'})
           </button>
-          <button
-            onClick={() => {
-              setActiveModule('site');
-              setActiveSubTab('portfolio');
-            }}
-            className={`px-3 py-1.5 rounded text-[9px] font-bold uppercase tracking-widest transition-all ${
-              activeModule === 'site'
-                ? 'bg-stone-900 text-white shadow-xs'
-                : 'text-stone-400 hover:text-stone-700'
-            }`}
-          >
-            Conteúdo do Site
-          </button>
-        </div>
+        )}
       </div>
 
       {/* Sub-tab Switchers baseados no Módulo Ativo */}
@@ -1263,16 +1249,11 @@ export default function AdminDashboard({
                 }`}
               >
                 <span>💳</span> Pagamentos & Relatórios
-              </button>
-              <button
-                onClick={() => setActiveSubTab('hds')}
-                className={`inline-flex items-center justify-center gap-1.5 text-center min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-[9px] font-bold uppercase tracking-wider sm:tracking-widest transition-all rounded-lg sm:rounded border ${
-                  activeSubTab === 'hds'
-                    ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
-                    : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200/70'
-                }`}
-              >
-                <span>🗄️</span> HDs & Arquivos
+                {effectivePlan && !effectivePlan.features?.onlinePayment && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[8px] font-bold">
+                    PRO
+                  </span>
+                )}
               </button>
             </>
           ) : (
@@ -4731,7 +4712,7 @@ export default function AdminDashboard({
                 setPermitirExtras(false);
                 setValorFotoExtra('');
                 setMarcaDaguaAtiva(true);
-                setMarcaDaguaTexto('WILKSON FOTOGRAFIAS');
+                setMarcaDaguaTexto(defaultStudioWatermark);
                 setMarcaDaguaOpacidade(30);
                 setMarcaDaguaMiniaturas(true);
                 setMarcaDaguaExpandida(true);

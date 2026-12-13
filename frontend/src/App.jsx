@@ -1,11 +1,20 @@
-import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+﻿import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const UploadQueue = lazy(() => import('./components/UploadQueue'));
 const PhotoVirtualGrid = lazy(() => import('./components/PhotoVirtualGrid'));
+import PhotographerAuthPortal from './components/PhotographerAuthPortal';
+import PhotographerProfileModal from './components/PhotographerProfileModal';
+import {
+  getPhotographerPlan,
+  createDefaultPhotographerProfile,
+  formatBytes,
+  getStorageUsagePercent
+} from './lib/plans';
+import { uploadBlobToR2, deleteKeysFromR2, extractR2KeyFromUrl } from './lib/r2Storage';
 import { sendClientCredentialsEmail, sendSelectionFinalizedEmails } from './lib/brevo';
 import { notifyOfficialWhatsAppEvent } from './lib/whatsappApi';
 import { logActivity, deleteActivityLog, ACTIVITY_TYPES } from './lib/activityLog';
-import { db, auth, storage } from './lib/firebase';
+import { db, auth } from './lib/firebase';
 import {
   normalizePhotoItem,
   loadEventChunkedPhotos,
@@ -18,9 +27,14 @@ import {
   migrateEventToChunks,
   deleteEventChunkedPhotos
 } from './lib/photoChunks';
-import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, arrayUnion, deleteField, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
-import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth';
-import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
+import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc, arrayUnion, deleteField, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signOut,
+  onAuthStateChanged
+} from 'firebase/auth';
 
 // Dados iniciais de fallback
 const defaultClientes = [
@@ -93,9 +107,13 @@ export default function App() {
   const [magicEvent, setMagicEvent] = useState(null);
   const [magicClient, setMagicClient] = useState(null);
 
-  // Helper centralizado para registrar eventos no histórico de atividades
+  // Helper centralizado para registrar eventos no histórico de atividades (isolado por fotógrafo)
   const recordActivity = (payload) => {
-    logActivity(db, payload).then((entry) => {
+    const scopedPayload = {
+      ...payload,
+      photographer_id: payload.photographer_id || currentUser?.uid || magicEvent?.photographer_id || null
+    };
+    logActivity(db, scopedPayload).then((entry) => {
       if (!db && entry) {
         setActivityLogs((prev) => [entry, ...prev].slice(0, 300));
       }
@@ -216,12 +234,31 @@ export default function App() {
     'Outros'
   ]);
 
-  // Estados de Autenticação do Administrador (Firebase Auth)
+  // Estados de Autenticação do Fotógrafo (Multi-Tenant Firebase Auth)
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [photographerProfile, setPhotographerProfile] = useState(null);
+  const [magicPhotographerProfile, setMagicPhotographerProfile] = useState(null);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminLoginError, setAdminLoginError] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const effectivePlan = useMemo(() => getPhotographerPlan(photographerProfile), [photographerProfile]);
+
+  const storageUsedBytes = useMemo(() => {
+    return (eventos || []).reduce((acc, evt) => {
+      if (evt?.storage_limpo) return acc;
+      const photosBytes = (evt?.fotos || []).reduce((pAcc, p) => {
+        if (!p || p.storage_removido) return pAcc;
+        return pAcc + (Number(p.size) || 0);
+      }, 0);
+      return acc + photosBytes;
+    }, 0);
+  }, [eventos]);
 
   // Controle de autenticação para galerias restritas (Login + Senha)
   const [authenticatedGalleries, setAuthenticatedGalleries] = useState(() => {
@@ -247,184 +284,73 @@ export default function App() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Sincronizar dados públicos do Firestore em tempo real com controle de Loading inicial leve
+  // Sincroniza o perfil do fotógrafo autenticado (`photographers/{uid}`) em tempo real
   useEffect(() => {
-    if (!db) {
-      setIsLoading(false);
+    if (!db || !currentUser?.uid) {
+      setPhotographerProfile(null);
       return;
     }
 
-    console.log("[FIREBASE] Ativando ouvinte de portfólio destacado para carregamento inicial...");
-
-    let loadedCollections = {
-      portfolioDestaques: false
-    };
-
-    const checkAllLoaded = (collectionName) => {
-      loadedCollections[collectionName] = true;
-      if (Object.values(loadedCollections).every(val => val === true)) {
-        setIsLoading(false);
-      }
-    };
-
-    // Buscando apenas as fotos destacadas (destaque === true) se o portfólio completo não for requisitado
-    const qPortfolioDestaques = query(collection(db, "portfolio"), where("destaque", "==", true));
-    
-    const unsubscribePortfolioDestaques = onSnapshot(qPortfolioDestaques, (snapshot) => {
-      if (loadFullPortfolio) {
-        checkAllLoaded('portfolioDestaques');
-        return;
-      }
-      const docs = [];
-      snapshot.forEach((doc) => {
-        docs.push({ id: doc.id, ...doc.data() });
-      });
-      setPortfolio(docs);
-      try {
-        const lightweight = docs.slice(0, 24).map(({ id, name, url, category, destaque, banner }) => ({
-          id, name, url, category, destaque, banner
-        }));
-        localStorage.setItem('wilkson_portfolio_destaques_v1', JSON.stringify(lightweight));
-      } catch (e) {}
-      checkAllLoaded('portfolioDestaques');
-    }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar portfólio destacado:", error);
-      checkAllLoaded('portfolioDestaques');
-    });
-
-    const unsubscribeContato = onSnapshot(doc(db, "configuracoes", "contato"), (docSnap) => {
+    const profileRef = doc(db, "photographers", currentUser.uid);
+    const unsubscribe = onSnapshot(profileRef, (docSnap) => {
       if (docSnap.exists()) {
-        setContato(docSnap.data());
-      }
-    }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar contatos:", error);
-    });
-
-    const unsubscribeTemplate = onSnapshot(doc(db, "configuracoes", "template_mensagem"), (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        if (typeof data.texto === 'string' && data.texto.trim()) {
-          setTemplateMensagem(data.texto);
+        const data = { id: docSnap.id, ...docSnap.data() };
+        setPhotographerProfile(data);
+        setContato({
+          telefone: data.telefone || '',
+          whatsapp: data.whatsapp || '',
+          instagram: data.instagram || '',
+          email: data.email || currentUser.email || '',
+          endereco: data.endereco || '',
+          mercado_pago_token: data.mercado_pago_token || '',
+          mercado_pago_ativo: data.mercado_pago_ativo !== false
+        });
+        if (typeof data.template_mensagem === 'string' && data.template_mensagem.trim()) {
+          setTemplateMensagem(data.template_mensagem);
         }
-        if (typeof data.texto_autocadastro === 'string' && data.texto_autocadastro.trim()) {
-          setTemplateAutocadastro(data.texto_autocadastro);
+        if (typeof data.template_autocadastro === 'string' && data.template_autocadastro.trim()) {
+          setTemplateAutocadastro(data.template_autocadastro);
         }
-      }
-    }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar template de mensagem:", error);
-    });
-
-    const defaultCategoriasGaleria = ['Formaturas', 'Casamentos', 'Ensaios', 'Infantil', 'Corporativo', 'Outros'];
-    const unsubscribeCategoriasGaleria = onSnapshot(doc(db, "configuracoes", "categorias_galeria"), (docSnap) => {
-      if (docSnap.exists() && docSnap.data().categorias) {
-        setCategoriasGaleria(docSnap.data().categorias);
+        if (Array.isArray(data.categorias_galeria) && data.categorias_galeria.length > 0) {
+          setCategoriasGaleria(data.categorias_galeria);
+        }
       } else {
-        setCategoriasGaleria(defaultCategoriasGaleria);
+        // Cria perfil padrão automaticamente para usuários recém-criados
+        const defaultProfile = createDefaultPhotographerProfile({
+          uid: currentUser.uid,
+          email: currentUser.email || '',
+          displayName: currentUser.displayName || ''
+        });
+        setDoc(profileRef, defaultProfile, { merge: true })
+          .catch((err) => console.error("[FIREBASE] Erro ao criar perfil inicial do fotógrafo:", err));
+        setPhotographerProfile(defaultProfile);
       }
     }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar categorias de galeria:", error);
-    });
-
-    return () => {
-      unsubscribePortfolioDestaques();
-      unsubscribeContato();
-      unsubscribeTemplate();
-      unsubscribeCategoriasGaleria();
-    };
-  }, [db, loadFullPortfolio]);
-
-  // Ouvinte para o Portfólio completo quando solicitado (ou para Administradores)
-  useEffect(() => {
-    if (!db || (!loadFullPortfolio && !isAdminAuthenticated)) return;
-
-    console.log("[FIREBASE] Ativando ouvinte de portfólio COMPLETO...");
-    const unsubscribe = onSnapshot(collection(db, "portfolio"), (snapshot) => {
-      const docs = [];
-      snapshot.forEach((doc) => {
-        docs.push({ id: doc.id, ...doc.data() });
-      });
-      setPortfolio(docs);
-    }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar portfólio completo:", error);
+      console.error("[FIREBASE] Erro ao sincronizar perfil do fotógrafo:", error);
     });
 
     return () => unsubscribe();
-  }, [db, loadFullPortfolio, isAdminAuthenticated]);
+  }, [db, currentUser?.uid]);
 
-  // Ouvinte para o Casamentos Reais (Histórias) carregado sob demanda
+  // Carrega a identidade visual (marca/contatos) do fotógrafo dono da galeria mágica aberta pelo cliente
   useEffect(() => {
-    if (!db || (!isAdminAuthenticated && activeTab !== 'real-weddings' && !selectedWeddingId && !loadPreviews)) return;
+    if (!db || !magicEvent?.photographer_id) {
+      setMagicPhotographerProfile(null);
+      return;
+    }
 
-    console.log("[FIREBASE] Ativando ouvinte de Casamentos Reais (Histórias) sob demanda...");
-    const unsubscribe = onSnapshot(collection(db, "real_weddings"), (snapshot) => {
-      const docs = [];
-      snapshot.forEach((doc) => {
-        docs.push({ id: doc.id, ...doc.data() });
-      });
-      setRealWeddings(docs);
-    }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar casamentos reais:", error);
-    });
-
-    return () => unsubscribe();
-  }, [db, activeTab, selectedWeddingId, loadPreviews, isAdminAuthenticated]);
-
-  // Ouvinte para o Blog carregado sob demanda
-  useEffect(() => {
-    if (!db || (!isAdminAuthenticated && activeTab !== 'blog' && !selectedBlogPostId && !loadPreviews)) return;
-
-    console.log("[FIREBASE] Ativando ouvinte de posts do Blog sob demanda...");
-    const unsubscribe = onSnapshot(collection(db, "blog_posts"), (snapshot) => {
-      const docs = [];
-      snapshot.forEach((doc) => {
-        docs.push({ id: doc.id, ...doc.data() });
-      });
-      setBlogPosts(docs);
-    }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar posts do blog:", error);
-    });
-
-    return () => unsubscribe();
-  }, [db, activeTab, selectedBlogPostId, loadPreviews, isAdminAuthenticated]);
-
-  // Ouvinte para o Guia de Fornecedores carregado sob demanda
-  useEffect(() => {
-    if (!db || (!isAdminAuthenticated && activeTab !== 'fornecedores')) return;
-
-    console.log("[FIREBASE] Ativando ouvinte de Fornecedores sob demanda...");
-    
-    const defaultCats = [
-      { id: 'aliancas', nome: 'Alianças', explicacao: 'As alianças são o símbolo material da união. Ao escolher, considerem o conforto para o dia a dia, a qualidade do metal (geralmente ouro 18k) e o estilo que combine com a personalidade de ambos. É recomendável encomendar com pelo menos 3 meses de antecedência.' },
-      { id: 'buffet', nome: 'Buffet', explicacao: 'O buffet é um dos pilares do casamento. Avaliem o estilo do serviço (americano, franco-americano ou empratado) de acordo com o perfil dos convidados. Lembrem-se de realizar degustações completas e atentar para restrições alimentares (vegetarianos, intolerantes, etc.).' },
-      { id: 'local', nome: 'Espaço / Local', explicacao: 'A escolha do espaço define toda a logística do evento. Considerem a capacidade de convidados, plano B para casamentos ao ar livre (em caso de chuva), restrições de horário e ruído, e se a infraestrutura de banheiros e cozinha atende aos fornecedores contratados.' },
-      { id: 'decoracao', nome: 'Decoração', explicacao: 'A decoração expressa a identidade visual e o clima do casamento. Reúnam referências de paletas de cores e estilos (clássico, boho, rústico ou minimalista). Definam prioridades de destaque, como o altar e a mesa de doces.' },
-      { id: 'vestido', nome: 'Vestido de Noiva', explicacao: 'O vestido ideal é aquele que faz você se sentir confiante e confortável. Comecem a busca com 8 a 10 meses de antecedência. Considerem o local e o horário da cerimônia na escolha do tecido e corte.' },
-      { id: 'cerimonial', nome: 'Cerimonial', explicacao: 'O cerimonial é o anjo da guarda do casal. Eles organizam o cronograma, coordenam os fornecedores no dia e garantem que tudo corra perfeitamente. Contratar uma assessoria completa desde o início economiza tempo e previne surpresas.' },
-      { id: 'musica', nome: 'DJ & Banda', explicacao: 'A música dita a energia da festa. Escolham profissionais que saibam ler a pista e adaptar o repertório em tempo real. Alinhem previamente a lista de músicas indispensáveis e aquelas que não devem tocar de jeito nenhum.' },
-      { id: 'foto_video', nome: 'Foto & Vídeo', explicacao: 'A fotografia e o vídeo são as lembranças eternas do seu dia. Analisem o portfólio completo dos profissionais para entender seu estilo (documental, posado, fine art). A sintonia pessoal com a equipe é essencial, pois eles estarão ao seu lado o dia todo.' }
-    ];
-
-    const unsubscribe = onSnapshot(doc(db, "eventos", "config_fornecedores"), (docSnap) => {
+    const unsubscribe = onSnapshot(doc(db, "photographers", magicEvent.photographer_id), (docSnap) => {
       if (docSnap.exists()) {
-        const data = docSnap.data();
-        setCategoriasFornecedores(data.categorias || defaultCats);
-        setFornecedores(data.fornecedores || []);
+        setMagicPhotographerProfile({ id: docSnap.id, ...docSnap.data() });
       } else {
-        console.log("[FIREBASE] Inicializando documento config_fornecedores no Firestore...");
-        setDoc(doc(db, "eventos", "config_fornecedores"), {
-          categorias: defaultCats,
-          fornecedores: []
-        }).catch(err => console.error("[FIREBASE] Erro ao criar config_fornecedores:", err));
-
-        setCategoriasFornecedores(defaultCats);
-        setFornecedores([]);
+        setMagicPhotographerProfile(null);
       }
     }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar config_fornecedores:", error);
+      console.error("[FIREBASE] Erro ao carregar marca do fotógrafo da galeria:", error);
     });
 
     return () => unsubscribe();
-  }, [db, activeTab, isAdminAuthenticated]);
+  }, [db, magicEvent?.photographer_id]);
 
   // localStorage removido — dados vêm exclusivamente do Firestore em tempo real
 
@@ -449,39 +375,31 @@ export default function App() {
     return () => window.removeEventListener('popstate', handleUrlRoute);
   }, []);
 
-  // Sincroniza Clientes e Eventos de forma "Lazy" apenas para Administradores
+  // Sincroniza Clientes, Eventos e Logs isolados estritamente pelo fotógrafo autenticado (`photographer_id`)
   useEffect(() => {
-    if (!db || !isAdminAuthenticated) {
+    if (!db || !isAdminAuthenticated || !currentUser?.uid) {
       setClientes([]);
       setEventos([]);
       setActivityLogs([]);
       return;
     }
 
-    console.log("[FIREBASE] Administrador autenticado: Iniciando carregamento completo de clientes e eventos...");
+    const uid = currentUser.uid;
+    console.log(`[FIREBASE] Fotógrafo autenticado (${uid}): carregando clientes, galerias e atividades...`);
 
-    const unsubscribeClientes = onSnapshot(collection(db, "clientes"), (snapshot) => {
+    const qClientes = query(collection(db, "clientes"), where("photographer_id", "==", uid));
+    const unsubscribeClientes = onSnapshot(qClientes, (snapshot) => {
       const docs = [];
       snapshot.forEach((doc) => {
         docs.push({ id: doc.id, ...doc.data() });
       });
       setClientes(docs);
     }, (error) => {
-      console.error("[FIREBASE] Erro ao sincronizar clientes para o admin:", error);
+      console.error("[FIREBASE] Erro ao sincronizar clientes do fotógrafo:", error);
     });
 
-    const defaultCats = [
-      { id: 'aliancas', nome: 'Alianças', explicacao: 'As alianças são o símbolo material da união. Ao escolher, considerem o conforto para o dia a dia, a qualidade do metal (geralmente ouro 18k) e o estilo que combine com a personalidade de ambos. É recomendável encomendar com pelo menos 3 meses de antecedência.' },
-      { id: 'buffet', nome: 'Buffet', explicacao: 'O buffet é um dos pilares do casamento. Avaliem o estilo do serviço (americano, franco-americano ou empratado) de acordo com o perfil dos convidados. Lembrem-se de realizar degustações completas e atentar para restrições alimentares (vegetarianos, intolerantes, etc.).' },
-      { id: 'local', nome: 'Espaço / Local', explicacao: 'A escolha do espaço define toda a logística do evento. Considerem a capacidade de convidados, plano B para casamentos ao ar livre (em caso de chuva), restrições de horário e ruído, e se a infraestrutura de banheiros e cozinha atende aos fornecedores contratados.' },
-      { id: 'decoracao', nome: 'Decoração', explicacao: 'A decoração expressa a identidade visual e o clima do casamento. Reúnam referências de paletas de cores e estilos (clássico, boho, rústico ou minimalista). Definam prioridades de destaque, como o altar e a mesa de doces.' },
-      { id: 'vestido', nome: 'Vestido de Noiva', explicacao: 'O vestido ideal é aquele que faz você se sentir confiante e confortável. Comecem a busca com 8 a 10 meses de antecedência. Considerem o local e o horário da cerimônia na escolha do tecido e corte.' },
-      { id: 'cerimonial', nome: 'Cerimonial', explicacao: 'O cerimonial é o anjo da guarda do casal. Eles organizam o cronograma, coordenam os fornecedores no dia e garantem que tudo corra perfeitamente. Contratar uma assessoria completa desde o início economiza tempo e previne surpresas.' },
-      { id: 'musica', nome: 'DJ & Banda', explicacao: 'A música dita a energia da festa. Escolham profissionais que saibam ler a pista e adaptar o repertório em tempo real. Alinhem previamente a lista de músicas indispensáveis e aquelas que não devem tocar de jeito nenhum.' },
-      { id: 'foto_video', nome: 'Foto & Vídeo', explicacao: 'A fotografia e o vídeo são as lembranças eternas do seu dia. Analisem o portfólio completo dos profissionais para entender seu estilo (documental, posado, fine art). A sintonia pessoal com a equipe é essencial, pois eles estarão ao seu lado o dia todo.' }
-    ];
-
-    const unsubscribeEventos = onSnapshot(collection(db, "eventos"), (snapshot) => {
+    const qEventos = query(collection(db, "eventos"), where("photographer_id", "==", uid));
+    const unsubscribeEventos = onSnapshot(qEventos, (snapshot) => {
       const docs = [];
       const chunkedEventIdsToLoad = [];
       snapshot.forEach((docSnap) => {
@@ -587,7 +505,7 @@ export default function App() {
 
     const qLogs = query(
       collection(db, "activity_logs"),
-      orderBy("timestamp", "desc"),
+      where("photographer_id", "==", uid),
       limit(300)
     );
     const unsubscribeLogs = onSnapshot(qLogs, (snapshot) => {
@@ -595,6 +513,7 @@ export default function App() {
       snapshot.forEach((docSnap) => {
         docs.push({ id: docSnap.id, ...docSnap.data() });
       });
+      docs.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
       setActivityLogs(docs);
     }, (error) => {
       console.error("[FIREBASE] Erro ao sincronizar histórico de atividades:", error);
@@ -605,7 +524,7 @@ export default function App() {
       unsubscribeEventos();
       unsubscribeLogs();
     };
-  }, [db, isAdminAuthenticated]);
+  }, [db, isAdminAuthenticated, currentUser?.uid]);
 
   // Registra acesso do cliente à galeria (uma vez por sessão por galeria/cliente)
   useEffect(() => {
@@ -885,6 +804,7 @@ export default function App() {
 
     const newClient = {
       id: newClientData.id || `cli_${Date.now()}`,
+      photographer_id: newClientData.photographer_id || currentUser?.uid || magicEvent?.photographer_id || null,
       origem: newClientData.origem || 'admin',
       createdAt: newClientData.createdAt || new Date().toISOString(),
       ...newClientData,
@@ -1073,6 +993,19 @@ export default function App() {
 
   // Handlers para Eventos/Galerias
   const handleAddEvento = (newEventData, clientObj = null) => {
+    const activeCount = (eventos || []).filter((e) => e.status !== 'finalizada').length;
+    if (effectivePlan?.maxActiveGalleries && activeCount >= effectivePlan.maxActiveGalleries) {
+      alert(
+        `Seu plano ${effectivePlan.name} permite até ${effectivePlan.maxActiveGalleries} galerias ativas simultâneas. Finalize uma galeria existente ou faça upgrade do seu plano.`
+      );
+      return;
+    }
+
+    if (newEventData.modo_turma && !effectivePlan?.features?.turmaMode) {
+      alert('O Modo Turma / Formatura está disponível no plano Studio. Faça upgrade para ativar este recurso.');
+      return;
+    }
+
     const slug = newEventData.titulo
       .toLowerCase()
       .normalize('NFD')
@@ -1081,10 +1014,17 @@ export default function App() {
       .replace(/\s+/g, '-') // substitui espaços por hifens
       .replace(/-+/g, '-'); // colapsa hifens repetidos
 
+    const defaultWatermark =
+      photographerProfile?.watermark_text ||
+      photographerProfile?.studio_name?.toUpperCase() ||
+      'FOTOSELECAO';
+
     const newEvent = {
       id: `evt_${Date.now()}`,
+      photographer_id: currentUser?.uid || null,
       status: 'ativa',
       token: `${slug}-${Math.floor(1000 + Math.random() * 9000)}`, // token único de URL
+      marca_dagua_texto: defaultWatermark,
       fotos: [],
       fotos_em_lotes: true,
       fotos_count: 0,
@@ -1116,7 +1056,7 @@ export default function App() {
       message: `Nova galeria criada: ${newEvent.titulo}`,
       details: client ? `Cliente vinculado: ${client.nome}` : 'Sem cliente vinculado inicialmente'
     });
-    if (client) {
+    if (client && effectivePlan?.features?.emailNotifications) {
       sendClientCredentialsEmail({
         email: client.email,
         name: client.nome,
@@ -2603,21 +2543,20 @@ export default function App() {
 
   // ================= MODO TURMA / FORMATURA (FASE 2) =================
 
-  // Sobe a foto de referência recortada do rosto do aluno para o Firebase Storage (JPEG leve) e salva a URL no aluno
+  // Sobe a foto de referência recortada do rosto do aluno para o Cloudflare R2 (JPEG leve) e salva a URL no aluno
   const handleUploadClientReferenceFace = async (eventId, clientId, imageDataUrl) => {
     if (!eventId || !clientId || !imageDataUrl) return null;
     let finalUrl = imageDataUrl;
 
-    if (storage && typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:')) {
+    if (typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:')) {
       const resp = await fetch(imageDataUrl);
       const blob = await resp.blob();
       const refPath = `referencias_turma/${eventId}/${clientId}_${Date.now()}.jpg`;
-      const storageRef = ref(storage, refPath);
-      await new Promise((resolve, reject) => {
-        const uploadTask = uploadBytesResumable(storageRef, blob, { contentType: 'image/jpeg' });
-        uploadTask.on('state_changed', null, reject, resolve);
+      const uploaded = await uploadBlobToR2(blob, {
+        relativePath: refPath,
+        contentType: 'image/jpeg'
       });
-      finalUrl = await getDownloadURL(storageRef);
+      finalUrl = uploaded.publicUrl;
     }
 
     await handleUpdateTurmaClientData(eventId, clientId, { foto_referencia_url: finalUrl });
@@ -3235,22 +3174,11 @@ export default function App() {
     })();
   }, [magicEvent?.id, magicClient?.id, magicEvent?.selecoes_clientes]);
 
-  // Helper para extrair o caminho interno do Firebase Storage a partir da URL
-  const extractStoragePathFromUrl = (url) => {
-    if (!url || typeof url !== 'string') return null;
-    try {
-      const match = url.match(/\/o\/([^?]+)/);
-      if (match && match[1]) {
-        return decodeURIComponent(match[1]);
-      }
-    } catch (e) {
-      console.warn('[STORAGE] Erro ao extrair caminho da URL:', e);
-    }
-    return null;
-  };
+  // Helper para extrair a key do Cloudflare R2 a partir da URL
+  const extractStoragePathFromUrl = (url) => extractR2KeyFromUrl(url);
 
   const deletePhotoFileFromStorage = async (photo) => {
-    if (!storage || !photo) return { status: 'skipped' };
+    if (!photo) return { status: 'skipped' };
     const paths = [];
     const mainPath = photo.storagePath || extractStoragePathFromUrl(photo.url_storage || photo.url);
     const thumbPath = photo.thumbStoragePath || extractStoragePathFromUrl(photo.url_thumb);
@@ -3259,30 +3187,16 @@ export default function App() {
 
     if (paths.length === 0) return { status: 'skipped' };
 
-    let anyDeleted = false;
-    let anyError = null;
-
-    await Promise.all(
-      paths.map(async (path) => {
-        try {
-          await deleteObject(ref(storage, path));
-          anyDeleted = true;
-        } catch (err) {
-          if (err?.code === 'storage/object-not-found') {
-            anyDeleted = true;
-          } else {
-            console.error(`[STORAGE] Erro ao deletar arquivo ${path}:`, err);
-            anyError = err;
-          }
-        }
-      })
-    );
-
-    if (anyError && !anyDeleted) return { status: 'error', error: anyError };
-    return { status: 'deleted' };
+    try {
+      await deleteKeysFromR2(paths);
+      return { status: 'deleted' };
+    } catch (err) {
+      console.error('[R2 STORAGE] Erro ao deletar arquivos da foto:', err);
+      return { status: 'error', error: err };
+    }
   };
 
-  // Liberar Storage da galeria: apaga os arquivos de imagem do Firebase Storage mantendo todo o histórico e nomes das fotos no banco
+  // Liberar Storage da galeria: apaga os arquivos de imagem do Cloudflare R2 mantendo todo o histórico e nomes das fotos no banco
   const handlePurgeEventStorage = async (eventId, onProgress = null) => {
     const targetEvent = eventos.find(e => e.id === eventId);
     if (!targetEvent) return { deleted: 0, total: 0, errors: 0 };
@@ -3295,19 +3209,28 @@ export default function App() {
     let errors = 0;
     let processed = 0;
 
-    // Deleta em lotes de 10 para ser rápido sem sobrecarregar
-    const BATCH_SIZE = 10;
+    // Deleta em lotes de 25 fotos (até 50 keys contando thumbs) direto na API do R2
+    const BATCH_SIZE = 25;
     for (let i = 0; i < photosWithStorage.length; i += BATCH_SIZE) {
       const batch = photosWithStorage.slice(i, i + BATCH_SIZE);
-      const results = await Promise.all(batch.map((photo) => deletePhotoFileFromStorage(photo)));
-      results.forEach((res) => {
-        if (res.status === 'deleted' || res.status === 'not_found') {
-          deleted += 1;
-        } else if (res.status === 'error') {
-          errors += 1;
-        }
-        processed += 1;
+      const keysToDelete = [];
+      batch.forEach((photo) => {
+        const mainPath = photo.storagePath || extractStoragePathFromUrl(photo.url_storage || photo.url);
+        const thumbPath = photo.thumbStoragePath || extractStoragePathFromUrl(photo.url_thumb);
+        if (mainPath) keysToDelete.push(mainPath);
+        if (thumbPath && thumbPath !== mainPath) keysToDelete.push(thumbPath);
       });
+
+      try {
+        if (keysToDelete.length > 0) {
+          await deleteKeysFromR2(keysToDelete);
+        }
+        deleted += batch.length;
+      } catch (err) {
+        console.error('[R2 STORAGE] Erro ao limpar lote de fotos:', err);
+        errors += batch.length;
+      }
+      processed += batch.length;
       if (onProgress) {
         onProgress({ processed, total, deleted, errors });
       }
@@ -3661,96 +3584,11 @@ export default function App() {
     });
   };
 
-  // Callback para adicionar Casamento Real (História)
-  const handleAddRealWedding = async (weddingData, coverFile, photosFiles) => {
-    console.log("[FIREBASE] Iniciando publicação de Casamento Real:", weddingData.titulo);
-    
-    let coverUrl = "";
-    if (coverFile) {
-      const compressedCover = await compressImageToBlob(coverFile, 1200, 0.7);
-      const coverRef = ref(storage, `casamentos_reais/wed_${Date.now()}_capa_${coverFile.name}`);
-      await uploadBytesResumable(coverRef, compressedCover);
-      coverUrl = await getDownloadURL(coverRef);
-    }
-
-    const photosUrls = [];
-    for (let i = 0; i < photosFiles.length; i++) {
-      const file = photosFiles[i];
-      const compressedPhoto = await compressImageToBlob(file, 1200, 0.7);
-      const photoRef = ref(storage, `casamentos_reais/wed_${Date.now()}_photo_${i}_${file.name}`);
-      await uploadBytesResumable(photoRef, compressedPhoto);
-      const url = await getDownloadURL(photoRef);
-      photosUrls.push(url);
-    }
-
-    const newWedding = {
-      id: `wed_${Date.now()}`,
-      titulo: weddingData.titulo,
-      descricao: weddingData.descricao,
-      local: weddingData.local,
-      data: weddingData.data,
-      fornecedores: weddingData.fornecedores,
-      capa: coverUrl,
-      fotos: photosUrls,
-      createdAt: new Date().toISOString()
-    };
-
-    if (db) {
-      await setDoc(doc(db, "real_weddings", newWedding.id), newWedding);
-    } else {
-      setRealWeddings((prev) => [...prev, newWedding]);
-    }
-    console.log("[FIREBASE] Casamento Real publicado com sucesso!");
-  };
-
-  // Callback para excluir Casamento Real
-  const handleDeleteRealWedding = async (weddingId) => {
-    console.log("[FIREBASE] Deletando Casamento Real:", weddingId);
-    if (db) {
-      await deleteDoc(doc(db, "real_weddings", weddingId));
-    } else {
-      setRealWeddings((prev) => prev.filter(w => w.id !== weddingId));
-    }
-  };
-
-  // Callback para adicionar Post no Blog/Dicas
-  const handleAddBlogPost = async (postData, coverFile) => {
-    console.log("[FIREBASE] Iniciando publicação de Artigo de Blog:", postData.titulo);
-
-    let coverUrl = "";
-    if (coverFile) {
-      const compressedCover = await compressImageToBlob(coverFile, 1200, 0.7);
-      const coverRef = ref(storage, `blog_posts/post_${Date.now()}_capa_${coverFile.name}`);
-      await uploadBytesResumable(coverRef, compressedCover);
-      coverUrl = await getDownloadURL(coverRef);
-    }
-
-    const newPost = {
-      id: `post_${Date.now()}`,
-      titulo: postData.titulo,
-      conteudo: postData.conteudo,
-      categoria: postData.categoria,
-      capa: coverUrl,
-      createdAt: new Date().toISOString()
-    };
-
-    if (db) {
-      await setDoc(doc(db, "blog_posts", newPost.id), newPost);
-    } else {
-      setBlogPosts((prev) => [...prev, newPost]);
-    }
-    console.log("[FIREBASE] Artigo de blog publicado com sucesso!");
-  };
-
-  // Callback para excluir Post no Blog
-  const handleDeleteBlogPost = async (postId) => {
-    console.log("[FIREBASE] Deletando Artigo de Blog:", postId);
-    if (db) {
-      await deleteDoc(doc(db, "blog_posts", postId));
-    } else {
-      setBlogPosts((prev) => prev.filter(p => p.id !== postId));
-    }
-  };
+  // Handlers do site pessoal removidos no FOTOSELECAO (somente Prova de Fotos)
+  const handleAddRealWedding = async () => {};
+  const handleDeleteRealWedding = async () => {};
+  const handleAddBlogPost = async () => {};
+  const handleDeleteBlogPost = async () => {};
 
   // Adicionar Categoria de Fornecedores
   const handleAddCategoryFornecedor = async (nome, explicacao) => {
@@ -3861,9 +3699,18 @@ export default function App() {
     }
   };
 
-  // Callback para salvar dados de Contato
+  // Salva personalização completa do perfil do fotógrafo (`photographers/{uid}`)
+  const handleSavePhotographerProfile = async (profilePatch) => {
+    if (!db || !currentUser?.uid) return;
+    await setDoc(
+      doc(db, "photographers", currentUser.uid),
+      { ...profilePatch, updated_at: new Date().toISOString() },
+      { merge: true }
+    );
+  };
+
+  // Callback para salvar dados de Contato e Mercado Pago no perfil do fotógrafo
   const handleSaveContato = async (contatoData) => {
-    console.log("[FIREBASE] Salvando informações de contato:", contatoData);
     setContato(contatoData);
     try {
       if (contatoData.mercado_pago_token) {
@@ -3872,42 +3719,52 @@ export default function App() {
       localStorage.setItem('mercado_pago_ativo', JSON.stringify(contatoData.mercado_pago_ativo !== false));
     } catch (e) {}
 
-    if (db) {
+    if (db && currentUser?.uid) {
       try {
-        await setDoc(doc(db, "configuracoes", "contato"), contatoData);
+        await setDoc(
+          doc(db, "photographers", currentUser.uid),
+          { ...contatoData, updated_at: new Date().toISOString() },
+          { merge: true }
+        );
       } catch (err) {
-        console.error("[FIREBASE] Erro ao sincronizar contato com Firebase:", err);
+        console.error("[FIREBASE] Erro ao salvar contato do fotógrafo:", err);
       }
     }
   };
 
-  // Callback para salvar o template de mensagem personalizada para clientes
+  // Callback para salvar o template de mensagem personalizada do fotógrafo
   const handleSaveTemplateMensagem = async (novoTexto) => {
-    console.log("[FIREBASE] Salvando template de mensagem:", novoTexto);
-    if (db) {
-      await setDoc(doc(db, "configuracoes", "template_mensagem"), { texto: novoTexto }, { merge: true });
-    } else {
-      setTemplateMensagem(novoTexto);
+    setTemplateMensagem(novoTexto);
+    if (db && currentUser?.uid) {
+      await setDoc(
+        doc(db, "photographers", currentUser.uid),
+        { template_mensagem: novoTexto, updated_at: new Date().toISOString() },
+        { merge: true }
+      );
     }
   };
 
   // Callback para salvar o template de mensagem padrão do link de autocadastro
   const handleSaveTemplateAutocadastro = async (novoTexto) => {
-    console.log("[FIREBASE] Salvando template de autocadastro:", novoTexto);
-    if (db) {
-      await setDoc(doc(db, "configuracoes", "template_mensagem"), { texto_autocadastro: novoTexto }, { merge: true });
-    } else {
-      setTemplateAutocadastro(novoTexto);
+    setTemplateAutocadastro(novoTexto);
+    if (db && currentUser?.uid) {
+      await setDoc(
+        doc(db, "photographers", currentUser.uid),
+        { template_autocadastro: novoTexto, updated_at: new Date().toISOString() },
+        { merge: true }
+      );
     }
   };
 
-  // Callback para salvar a lista dinâmica de categorias de galeria
+  // Callback para salvar a lista dinâmica de categorias de galeria do fotógrafo
   const handleSaveCategoriasGaleria = async (novasCategorias) => {
-    console.log("[FIREBASE] Salvando categorias de galeria:", novasCategorias);
-    if (db) {
-      await setDoc(doc(db, "configuracoes", "categorias_galeria"), { categorias: novasCategorias });
-    } else {
-      setCategoriasGaleria(novasCategorias);
+    setCategoriasGaleria(novasCategorias);
+    if (db && currentUser?.uid) {
+      await setDoc(
+        doc(db, "photographers", currentUser.uid),
+        { categorias_galeria: novasCategorias, updated_at: new Date().toISOString() },
+        { merge: true }
+      );
     }
   };
 
@@ -4275,26 +4132,33 @@ export default function App() {
     window.history.pushState({}, '', '/');
   };
 
-  // Autenticação do Administrador via Firebase Auth
+  // Autenticação Multi-Fotógrafo via Firebase Auth
   useEffect(() => {
-    if (!auth) return;
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user || null);
       setIsAdminAuthenticated(!!user);
+      setAuthReady(true);
+      if (user && activeTab === 'client') {
+        setActiveTab('admin');
+      }
     });
     return () => unsubscribe();
   }, []);
 
-  const handleAdminLoginSubmit = async (e) => {
-    e.preventDefault();
+  const handlePhotographerLogin = async ({ email, password }) => {
     setAdminLoginError('');
     if (!auth) {
-      setAdminLoginError('Firebase Auth não configurado.');
+      setAdminLoginError('Firebase Auth não configurado. Verifique o arquivo .env.');
       return;
     }
+    setAuthSubmitting(true);
     try {
-      await signInWithEmailAndPassword(auth, adminEmail.trim(), adminPassword.trim());
-      setAdminEmail('');
-      setAdminPassword('');
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      setActiveTab('admin');
     } catch (err) {
       console.error('[AUTH] Erro ao fazer login:', err.code);
       if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
@@ -4302,14 +4166,81 @@ export default function App() {
       } else if (err.code === 'auth/too-many-requests') {
         setAdminLoginError('Muitas tentativas. Aguarde alguns minutos.');
       } else {
-        setAdminLoginError('Erro ao autenticar. Tente novamente.');
+        setAdminLoginError('Erro ao autenticar. Verifique suas credenciais.');
       }
+    } finally {
+      setAuthSubmitting(false);
     }
+  };
+
+  const handlePhotographerRegister = async ({ email, password, nome, studioName, whatsapp }) => {
+    setAdminLoginError('');
+    if (!auth || !db) {
+      setAdminLoginError('Firebase não configurado. Verifique o arquivo .env.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const uid = cred.user.uid;
+      const newProfile = createDefaultPhotographerProfile({
+        uid,
+        email: email.trim(),
+        displayName: nome,
+        studioName,
+        whatsapp,
+        plan: 'starter'
+      });
+      await setDoc(doc(db, 'photographers', uid), newProfile, { merge: true });
+      setPhotographerProfile(newProfile);
+      setActiveTab('admin');
+    } catch (err) {
+      console.error('[AUTH] Erro ao cadastrar fotógrafo:', err.code);
+      if (err.code === 'auth/email-already-in-use') {
+        setAdminLoginError('Este e-mail já está cadastrado. Faça login ou recupere sua senha.');
+      } else if (err.code === 'auth/weak-password') {
+        setAdminLoginError('A senha precisa ter pelo menos 6 caracteres.');
+      } else if (err.code === 'auth/invalid-email') {
+        setAdminLoginError('Informe um e-mail válido.');
+      } else {
+        setAdminLoginError('Não foi possível criar a conta. Tente novamente.');
+      }
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handlePhotographerResetPassword = async (email) => {
+    setAdminLoginError('');
+    if (!auth) {
+      setAdminLoginError('Firebase Auth não configurado.');
+      return { ok: false };
+    }
+    setAuthSubmitting(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      return { ok: true };
+    } catch (err) {
+      console.error('[AUTH] Erro ao enviar reset de senha:', err.code);
+      setAdminLoginError('Não foi possível enviar o e-mail de redefinição. Verifique o endereço.');
+      return { ok: false };
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleOpenClientGalleryToken = (token) => {
+    if (!token) return;
+    setSelectedGalleryToken(token);
+    setSelectedGalleryClientParam(null);
+    setActiveTab('magic-client');
+    window.history.pushState({}, '', `/?gallery=${encodeURIComponent(token)}`);
   };
 
   const handleAdminLogout = async () => {
     if (auth) await signOut(auth);
-    setActiveTab('client');
+    setPhotographerProfile(null);
+    setActiveTab('admin');
   };
 
   const activeEvent = eventos.find((e) => e.id === activeEventId);
@@ -4345,14 +4276,19 @@ export default function App() {
 
   // Renderização específica para link mágico (?gallery=token)
   if (activeTab === 'magic-client' && selectedGalleryToken) {
+    const galleryBrandName = magicPhotographerProfile?.studio_name || 'FOTOSELECAO';
+    const galleryBrandColor = magicPhotographerProfile?.brand_color || '#1c1917';
+    const galleryBrandLogo = magicPhotographerProfile?.logo_url || '';
+    const galleryPlan = getPhotographerPlan(magicPhotographerProfile);
+
     if (!magicEvent) {
       return (
         <div className="min-h-screen bg-[#FAF9F6] flex flex-col items-center justify-center font-sans text-stone-900 animate-fade-in">
           <div className="text-center space-y-4">
-            <div className="w-12 h-12 bg-stone-900 text-white rounded flex items-center justify-center font-serif text-lg tracking-widest shadow-sm mx-auto animate-spin" style={{ animationDuration: '3s' }}>
-              W
+            <div className="w-12 h-12 bg-stone-900 text-white rounded-xl flex items-center justify-center font-serif text-lg tracking-widest shadow-sm mx-auto animate-spin" style={{ animationDuration: '3s' }}>
+              FS
             </div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">Wilkson Fotografias</p>
+            <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">FOTOSELECAO</p>
             <p className="text-[9px] text-stone-400">Carregando galeria...</p>
           </div>
         </div>
@@ -4522,8 +4458,20 @@ export default function App() {
         className="h-screen overflow-hidden flex flex-col bg-[#FAF9F6] select-none"
         style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
       >
-        <div className="flex bg-stone-100 border-b border-stone-200 px-6 py-2 flex items-center justify-between text-xs text-stone-500 font-sans flex-shrink-0">
-          <span>Identificado como: <strong className="text-stone-850">{currentClient.nome}</strong> ({currentClient.email})</span>
+        <div
+          className="flex border-b border-stone-200 px-4 sm:px-6 py-2 items-center justify-between text-xs font-sans flex-shrink-0"
+          style={{ backgroundColor: galleryBrandColor, color: '#ffffff' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {galleryBrandLogo ? (
+              <img src={galleryBrandLogo} alt={galleryBrandName} className="h-7 max-w-[120px] object-contain bg-white/95 rounded px-1.5 py-0.5" />
+            ) : (
+              <span className="font-serif text-sm font-semibold tracking-wide truncate">{galleryBrandName}</span>
+            )}
+            <span className="hidden sm:inline opacity-80 truncate">
+              · Identificado como: <strong>{currentClient.nome}</strong> ({currentClient.email})
+            </span>
+          </div>
           <button 
             onClick={() => {
               try {
@@ -4534,7 +4482,7 @@ export default function App() {
               sessionStorage.removeItem(`active_client_${matchedEvent.id}`);
               setAuthenticatedGalleries((prev) => ({ ...prev, [matchedEvent.id]: false }));
             }} 
-            className="underline hover:text-stone-900 font-bold uppercase tracking-wider text-[9px]"
+            className="underline opacity-90 hover:opacity-100 font-bold uppercase tracking-wider text-[9px] flex-shrink-0"
           >
             [ Trocar de Cliente / Sair ]
           </button>
@@ -4620,13 +4568,26 @@ export default function App() {
               }}
               clienteObj={currentClient}
               eventoObj={matchedEvent}
-              mercadoPagoToken={contato?.mercado_pago_token || ''}
-              photographerWhatsapp={contato?.whatsapp || contato?.telefone || ''}
+              mercadoPagoToken={
+                galleryPlan.features.onlinePayment
+                  ? (magicPhotographerProfile?.mercado_pago_token || contato?.mercado_pago_token || '')
+                  : ''
+              }
+              photographerWhatsapp={
+                magicPhotographerProfile?.whatsapp ||
+                magicPhotographerProfile?.telefone ||
+                contato?.whatsapp ||
+                contato?.telefone ||
+                ''
+              }
               reconhecimentoFacialAtivo={
                 Boolean(
-                  matchedEvent.reconhecimento_facial_ativo ||
-                  (matchedEvent.rostos_indexados_count || 0) > 0 ||
-                  (isPrivateTurmaMode && generalTurmaIds.length > 0)
+                  galleryPlan.features.faceRecognition &&
+                  (
+                    matchedEvent.reconhecimento_facial_ativo ||
+                    (matchedEvent.rostos_indexados_count || 0) > 0 ||
+                    (isPrivateTurmaMode && generalTurmaIds.length > 0)
+                  )
                 )
               }
               isTurmaMode={isPrivateTurmaMode}
@@ -4644,885 +4605,119 @@ export default function App() {
     );
   }
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] flex flex-col items-center justify-center font-sans text-stone-900">
+        <div className="text-center space-y-3">
+          <div className="w-12 h-12 bg-stone-900 text-white rounded-xl flex items-center justify-center font-serif text-lg font-semibold mx-auto">
+            FS
+          </div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">FOTOSELECAO</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdminAuthenticated) {
+    return (
+      <PhotographerAuthPortal
+        onLogin={handlePhotographerLogin}
+        onRegister={handlePhotographerRegister}
+        onResetPassword={handlePhotographerResetPassword}
+        onOpenClientGalleryToken={handleOpenClientGalleryToken}
+        authError={adminLoginError}
+        isSubmitting={authSubmitting}
+      />
+    );
+  }
+
+  const studioDisplayName = photographerProfile?.studio_name || photographerProfile?.nome || 'Meu Estúdio';
+  const studioBrandColor = photographerProfile?.brand_color || '#1c1917';
+  const storagePct = getStorageUsagePercent(storageUsedBytes, effectivePlan.storageLimitBytes);
+
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-stone-800 flex flex-col font-sans selection:bg-stone-200">
-      
-      {/* Cabeçalho Fixo Translúcido (Sticky Glassmorphic) */}
-      <header className="sticky top-0 z-[50] bg-[#FAF9F6]/80 backdrop-blur-md border-b border-stone-200/60 px-4 sm:px-6 py-2.5 sm:py-3.5 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-2 shadow-[0_2px_15px_-3px_rgba(28,25,23,0.02)]">
-        <div 
-          onClick={() => {
-            setActiveTab('client');
-            setSelectedGalleryToken(null);
-            setSelectedGalleryClientParam(null);
-            setSelectedWeddingId(null);
-            setSelectedBlogPostId(null);
-            setLightboxIndex(null);
-            setPortfolioCategory('todos');
-            setShowAllPortfolio(false);
-          }}
-          className="flex items-center gap-2 justify-center sm:justify-start w-full sm:w-auto cursor-pointer hover:opacity-80 transition-opacity select-none"
+      {/* Cabeçalho do Painel SaaS FOTOSELECAO */}
+      <header className="sticky top-0 z-[50] bg-white/95 backdrop-blur-md border-b border-stone-200/80 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div
+          onClick={() => setActiveTab('admin')}
+          className="flex items-center gap-3 cursor-pointer"
         >
-          <div className="w-6 h-6 bg-stone-900 rounded flex items-center justify-center font-serif text-white font-light text-xs tracking-widest shadow-xs flex-shrink-0">
-            W
-          </div>
-          <div className="min-w-0">
-            <h1 className="font-sans text-[10px] sm:text-[11px] font-light tracking-[0.3em] text-stone-900 uppercase truncate">
-              WILKSON FOTOGRAFIAS
+          {photographerProfile?.logo_url ? (
+            <img
+              src={photographerProfile.logo_url}
+              alt={studioDisplayName}
+              className="h-9 max-w-[130px] object-contain"
+            />
+          ) : (
+            <div
+              className="w-9 h-9 rounded-xl text-white flex items-center justify-center font-serif text-sm font-semibold shadow-sm"
+              style={{ backgroundColor: studioBrandColor }}
+            >
+              FS
+            </div>
+          )}
+          <div>
+            <h1 className="font-serif text-base sm:text-lg font-semibold text-stone-900 leading-tight">
+              {studioDisplayName}
             </h1>
+            <p className="text-[10px] text-stone-400 uppercase tracking-widest leading-none">
+              FOTOSELECAO · Plano {effectivePlan.name}
+            </p>
           </div>
         </div>
 
-        {/* Abas Superiores de Controle */}
-        <div className="flex items-center w-full sm:w-auto max-w-full flex-shrink-0 justify-center overflow-x-auto scrollbar-none">
-          <div className="flex bg-stone-100 p-0.5 rounded border border-stone-200/50 w-full sm:w-auto justify-between sm:justify-start flex-nowrap gap-0.5 min-w-0">
-            <button
-              onClick={() => {
-                setActiveTab('client');
-                setSelectedGalleryToken(null);
-                setSelectedGalleryClientParam(null);
-                setLightboxIndex(null);
-                setSelectedWeddingId(null);
-                setSelectedBlogPostId(null);
-              }}
-              className={`flex-grow sm:flex-grow-0 text-center px-1 sm:px-2.5 py-1.5 sm:py-1 rounded text-[7.5px] sm:text-[9px] font-bold uppercase tracking-normal sm:tracking-widest whitespace-nowrap transition-all ${
-                activeTab === 'client'
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Portfólio
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('real-weddings');
-                setSelectedGalleryToken(null);
-                setSelectedGalleryClientParam(null);
-                setLightboxIndex(null);
-                setSelectedWeddingId(null);
-                setSelectedBlogPostId(null);
-              }}
-              className={`flex-grow sm:flex-grow-0 text-center px-1 sm:px-2.5 py-1.5 sm:py-1 rounded text-[7.5px] sm:text-[9px] font-bold uppercase tracking-normal sm:tracking-widest whitespace-nowrap transition-all ${
-                activeTab === 'real-weddings'
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Histórias
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('blog');
-                setSelectedGalleryToken(null);
-                setSelectedGalleryClientParam(null);
-                setLightboxIndex(null);
-                setSelectedWeddingId(null);
-                setSelectedBlogPostId(null);
-              }}
-              className={`flex-grow sm:flex-grow-0 text-center px-1 sm:px-2.5 py-1.5 sm:py-1 rounded text-[7.5px] sm:text-[9px] font-bold uppercase tracking-normal sm:tracking-widest whitespace-nowrap transition-all ${
-                activeTab === 'blog'
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Dicas
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('fornecedores');
-                setSelectedGalleryToken(null);
-                setSelectedGalleryClientParam(null);
-                setLightboxIndex(null);
-                setSelectedWeddingId(null);
-                setSelectedBlogPostId(null);
-              }}
-              className={`flex-grow sm:flex-grow-0 text-center px-1 sm:px-2.5 py-1.5 sm:py-1 rounded text-[7.5px] sm:text-[9px] font-bold uppercase tracking-normal sm:tracking-widest whitespace-nowrap transition-all ${
-                activeTab === 'fornecedores'
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Fornecedores
-            </button>
-            <button
-              onClick={() => {
-                setShowClientLogin(true);
-              }}
-              className={`flex-grow sm:flex-grow-0 text-center px-1 sm:px-2.5 py-1.5 sm:py-1 rounded text-[7.5px] sm:text-[9px] font-bold uppercase tracking-normal sm:tracking-widest whitespace-nowrap transition-all ${
-                activeTab === 'magic-client' || showClientLogin
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Seleção
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('admin');
-                setLightboxIndex(null);
-                setSelectedWeddingId(null);
-                setSelectedBlogPostId(null);
-              }}
-              className={`flex-grow sm:flex-grow-0 text-center px-1 sm:px-2.5 py-1.5 sm:py-1 rounded text-[7.5px] sm:text-[9px] font-bold uppercase tracking-normal sm:tracking-widest whitespace-nowrap transition-all ${
-                activeTab === 'admin' || activeTab === 'uploader'
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Admin
-            </button>
-          </div>
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+          {/* Medidor de Storage R2 do Fotógrafo */}
+          <button
+            type="button"
+            onClick={() => setShowProfileModal(true)}
+            title="Ver detalhes do plano e armazenamento"
+            className="hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-stone-50 border border-stone-200 hover:border-stone-300 transition-colors"
+          >
+            <div className="text-left">
+              <div className="text-[10px] font-semibold text-stone-700 leading-none">
+                {formatBytes(storageUsedBytes)} / {formatBytes(effectivePlan.storageLimitBytes)}
+              </div>
+              <div className="w-24 h-1.5 bg-stone-200 rounded-full overflow-hidden mt-1">
+                <div
+                  className={`h-full rounded-full ${
+                    storagePct >= 90 ? 'bg-red-500' : storagePct >= 70 ? 'bg-amber-500' : 'bg-emerald-600'
+                  }`}
+                  style={{ width: `${storagePct}%` }}
+                />
+              </div>
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-900 text-white">
+              {effectivePlan.name}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowProfileModal(true)}
+            className="px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold transition-colors"
+          >
+            Minha Marca & Plano
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAdminLogout}
+            className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold transition-colors"
+          >
+            Sair
+          </button>
         </div>
       </header>
 
-      {/* Main Content Render */}
-      <main className="flex-grow flex flex-col p-3 sm:p-6 max-w-full overflow-x-hidden">
-        
-        {/* Aba 1: Área do Cliente - Portfólio de Fotos */}
-        {activeTab === 'client' && (
-          <div className="flex-grow flex flex-col space-y-8 animate-fade-in pb-12">
-            
-            {/* Seção de Destaque - Hero Portfolio */}
-            <div className="text-center py-12 sm:py-16 px-4 sm:px-6 rounded-xl shadow-sm relative overflow-hidden bg-stone-950">
-              {coverPortfolioUrl && (
-                <img
-                  src={coverPortfolioUrl}
-                  alt=""
-                  aria-hidden="true"
-                  width={1200}
-                  height={600}
-                  fetchPriority="high"
-                  decoding="async"
-                  className="absolute inset-0 w-full h-full object-cover object-center"
-                />
-              )}
-              <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px]"></div>
-              <div className="relative z-10 max-w-2xl mx-auto space-y-4">
-                <h2 className="font-serif-editorial text-3xl sm:text-5xl text-white font-light tracking-wide px-2">
-                  Wilkson Fotografias
-                </h2>
-                <div className="h-px w-12 bg-white/30 mx-auto"></div>
-                <p className="text-stone-200 font-serif-editorial italic text-xs sm:text-sm max-w-lg mx-auto font-light leading-relaxed px-4">
-                  "Capturando sentimentos sinceros, luzes naturais e momentos inesquecíveis que duram para sempre."
-                </p>
-
-              </div>
-            </div>
-
-            {/* Filtros de Categoria (Fluido e sem sobras laterais) */}
-            <div className="flex justify-center border-b border-stone-200 pb-3">
-              <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-                {[
-                  { id: 'todos', label: 'Todos' },
-                  { id: 'casamentos', label: 'Casamentos' },
-                  { id: 'ensaios', label: 'Ensaios' },
-                  { id: 'infantil', label: 'Infantil' },
-                  { id: 'formatura', label: 'Formaturas' },
-                  { id: 'corporativo', label: 'Corporativo' }
-                ].map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => {
-                      setPortfolioCategory(cat.id);
-                      setLightboxIndex(null);
-                      setShowAllPortfolio(false);
-                      setLoadFullPortfolio(true);
-                    }}
-                    className={`px-3 py-1.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all rounded ${
-                      portfolioCategory === cat.id
-                        ? 'bg-stone-900 text-white shadow-sm'
-                        : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Grid de Portfólio */}
-            {isLoading && filteredPortfolio.length === 0 ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6">
-                {[0, 1, 2, 3, 4, 5].map((n) => (
-                  <div key={n} className="w-full aspect-[4/3] bg-stone-200/70 rounded-xl animate-pulse" />
-                ))}
-              </div>
-            ) : filteredPortfolio.length === 0 ? (
-              <div className="text-center py-20 border border-dashed border-stone-200 rounded-xl bg-white text-stone-600 font-serif-editorial">
-                <p className="text-sm">Nenhuma foto cadastrada nesta categoria de portfólio.</p>
-              </div>
-            ) : (
-              <div className="columns-2 md:columns-3 gap-4 sm:gap-6 space-y-4 sm:space-y-6">
-                {filteredPortfolio.map((photo, index) => (
-                  <div
-                    key={photo.id}
-                    onClick={() => setLightboxIndex(index)}
-                    className={`break-inside-avoid inline-block w-full group cursor-pointer bg-white border border-stone-200/60 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 ${index >= 4 ? 'animate-reveal' : ''}`}
-                    style={index >= 4 ? { animationDelay: `${Math.min((index - 4) * 60, 300)}ms` } : undefined}
-                  >
-                    <div className="w-full bg-stone-50 overflow-hidden relative">
-                      <img
-                        src={photo.url}
-                        alt={photo.name || 'Foto do portfólio Wilkson Fotografias'}
-                        width={800}
-                        height={600}
-                        className="w-full h-auto object-cover group-hover:scale-[1.02] transition-all duration-500 ease-out"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Botão Ver Mais Fotos (Apenas na aba Todos e se não estiver mostrando tudo) */}
-            {portfolioCategory === 'todos' && !showAllPortfolio && portfolio.length > filteredPortfolio.length && (
-              <div className="text-center pt-6 pb-2 animate-reveal">
-                <button
-                  onClick={() => {
-                    setShowAllPortfolio(true);
-                    setLoadFullPortfolio(true);
-                  }}
-                  className="px-6 py-2.5 border border-stone-900 text-stone-900 font-sans text-[10px] sm:text-xs font-bold uppercase tracking-widest rounded hover:bg-stone-900 hover:text-white transition-all shadow-2xs"
-                >
-                  Ver Mais Fotos
-                </button>
-              </div>
-            )}
-
-            {/* Seção de Casamentos Reais na Página Principal (abaixo do portfólio) */}
-            {realWeddings.length > 0 && (
-              <div className="pt-12 border-t border-stone-200/60 mt-12 space-y-8 animate-reveal">
-                <div className="text-center space-y-1">
-                  <span className="text-[9px] font-extrabold tracking-widest uppercase text-stone-600">Histórias de Amor</span>
-                  <h3 className="font-serif-editorial text-2xl sm:text-4xl text-stone-900 font-light tracking-wide mt-1">Casamentos & Ensaios Reais</h3>
-                  <p className="text-[10px] text-stone-600 uppercase tracking-widest leading-relaxed">Nossos últimos trabalhos contados em histórias e fotos</p>
-                </div>
-                
-                <div className="columns-1 md:columns-3 gap-6 space-y-6">
-                  {realWeddings.slice(0, 3).map((wed) => (
-                    <div
-                      key={wed.id}
-                      onClick={() => {
-                        setSelectedWeddingId(wed.id);
-                        setActiveTab('real-weddings');
-                      }}
-                      className="break-inside-avoid inline-block w-full group cursor-pointer bg-white border border-stone-200/80 rounded-xl overflow-hidden shadow-2xs hover:shadow-sm transition-all duration-300 flex flex-col mb-4"
-                    >
-                      <div className="w-full bg-stone-50 overflow-hidden relative">
-                        <img
-                          src={wed.capa}
-                          alt={wed.titulo}
-                          width={800}
-                          height={600}
-                          className="w-full h-auto object-cover group-hover:scale-[1.02] transition-all duration-500"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      </div>
-                      <div className="p-5 space-y-3 flex-grow flex flex-col justify-between">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[8px] font-bold uppercase tracking-wider text-stone-600 bg-stone-100 px-1.5 py-0.5 rounded">{wed.local}</span>
-                            <span className="text-[8px] text-stone-600 font-mono">{wed.data}</span>
-                          </div>
-                          <h4 className="font-serif-editorial text-base text-stone-900 mt-2 font-light leading-snug group-hover:text-stone-700 transition-colors line-clamp-2">
-                            {wed.titulo}
-                          </h4>
-                          <p className="text-stone-600 text-[11px] line-clamp-2 mt-1 leading-relaxed font-light">{wed.descricao}</p>
-                        </div>
-                        <span className="text-[8.5px] font-bold uppercase tracking-widest text-stone-900 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1 pt-3 border-t border-stone-100 mt-2">
-                          Ler História Completa →
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Seção de Blog/Dicas na Página Principal (Home Feed) */}
-            {blogPosts.length > 0 && (
-              <div className="pt-12 border-t border-stone-200/60 mt-12 space-y-8 animate-reveal">
-                <div className="text-center space-y-1">
-                  <span className="text-[9px] font-extrabold tracking-widest uppercase text-stone-600">Dicas & Conteúdo</span>
-                  <h3 className="font-serif-editorial text-2xl sm:text-4xl text-stone-900 font-light tracking-wide mt-1">Dicas & Inspirações Recentes</h3>
-                  <p className="text-[10px] text-stone-600 uppercase tracking-widest leading-relaxed">Guia completo para ajudar no planejamento do seu grande dia</p>
-                </div>
-
-                <div className="columns-1 md:columns-3 gap-6 space-y-6">
-                  {blogPosts.slice(0, 3).map((post) => (
-                    <div
-                      key={post.id}
-                      onClick={() => {
-                        setSelectedBlogPostId(post.id);
-                        setActiveTab('blog');
-                      }}
-                      className="break-inside-avoid inline-block w-full group cursor-pointer bg-white border border-stone-200/80 rounded-xl overflow-hidden shadow-2xs hover:shadow-sm transition-all duration-300 flex flex-col justify-between mb-4"
-                    >
-                      <div className="w-full bg-stone-50 overflow-hidden relative">
-                        <img
-                          src={post.capa}
-                          alt={post.titulo}
-                          width={800}
-                          height={600}
-                          className="w-full h-auto object-cover group-hover:scale-[1.02] transition-all duration-500"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      </div>
-                      <div className="p-5 space-y-3 flex-grow flex flex-col justify-between">
-                        <div>
-                          <span className="text-[8px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200/50 px-1.5 py-0.5 rounded inline-block">{post.categoria}</span>
-                          <h4 className="font-serif-editorial text-base text-stone-900 mt-2.5 font-light leading-snug group-hover:text-stone-700 transition-colors line-clamp-2">
-                            {post.titulo}
-                          </h4>
-                          <p className="text-stone-600 text-[11px] line-clamp-2 mt-1 leading-relaxed font-light">{post.conteudo}</p>
-                        </div>
-                        <span className="text-[8.5px] font-bold uppercase tracking-widest text-stone-900 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1 pt-3 border-t border-stone-100 mt-2">
-                          Ler Artigo Completo →
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-          </div>
-        )}
-
-        {/* Aba 1.2: Casamentos Reais (Público) */}
-        {activeTab === 'real-weddings' && (
-          <div className="flex-grow flex flex-col space-y-8 animate-fade-in pb-12">
-            {selectedWeddingId ? (
-              // Detalhes do Casamento Real Selecionado
-              (() => {
-                const wed = realWeddings.find(w => w.id === selectedWeddingId);
-                if (!wed) return <p className="text-stone-450">Casamento não encontrado.</p>;
-                return (
-                  <div className="space-y-8 max-w-4xl mx-auto w-full">
-                    {/* Header */}
-                    <div className="text-center space-y-4">
-                      <button
-                        onClick={() => setSelectedWeddingId(null)}
-                        className="px-3.5 py-1.5 border border-stone-200 text-stone-600 hover:text-stone-950 text-[9px] font-bold uppercase tracking-widest rounded bg-white transition-all shadow-2xs"
-                      >
-                        ← Voltar para Histórias
-                      </button>
-                      <div className="flex items-center justify-center gap-3">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-stone-400 bg-stone-100 px-2 py-0.5 rounded">{wed.local}</span>
-                        <span className="text-[9px] text-stone-400 font-mono">{wed.data}</span>
-                      </div>
-                      <h2 className="font-serif-editorial text-3xl sm:text-5xl text-stone-900 font-light tracking-wide px-2 leading-tight">
-                        {wed.titulo}
-                      </h2>
-                      <div className="h-px w-12 bg-stone-300 mx-auto"></div>
-                    </div>
-
-                    {/* Imagem de Capa */}
-                    <div className="w-full rounded-xl overflow-hidden shadow-md">
-                      <img src={wed.capa} alt={wed.titulo} className="w-full h-auto object-cover" />
-                    </div>
-
-                    {/* Descrição / História do Casal */}
-                    <div className="bg-white border border-stone-200/60 p-6 sm:p-8 rounded-xl shadow-xs">
-                      <h3 className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-3 block">A História do Dia</h3>
-                      <p className="text-stone-750 font-serif-editorial italic text-sm sm:text-base leading-relaxed whitespace-pre-line font-light">
-                        "{wed.descricao}"
-                      </p>
-                    </div>
-
-                    {/* Galeria de Fotos em Mosaico */}
-                    <div className="space-y-4">
-                      <h3 className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-2 block">Galeria de Fotos</h3>
-                      <div className="columns-2 gap-4 space-y-4">
-                        {wed.fotos?.map((photoUrl, idx) => (
-                          <div
-                            key={idx}
-                            className="break-inside-avoid inline-block w-full bg-white border border-stone-200/50 rounded-xl overflow-hidden shadow-2xs hover:shadow-xs transition-all duration-300"
-                          >
-                            <img src={photoUrl} alt={`Foto ${idx}`} className="w-full h-auto object-cover" loading="lazy" />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Ficha Técnica / Fornecedores */}
-                    {wed.fornecedores && wed.fornecedores.length > 0 && (
-                      <div className="bg-stone-50 border border-stone-200 rounded-xl p-6 shadow-2xs">
-                        <h4 className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-4 pb-2 border-b border-stone-200 block">Ficha Técnica / Fornecedores Parceiros</h4>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                          {wed.fornecedores.map((forn, idx) => (
-                            <div key={idx} className="space-y-0.5">
-                              <span className="text-[9px] font-bold uppercase tracking-wider text-stone-400 block">{forn.funcao}</span>
-                              <span className="text-[11px] font-semibold text-stone-850 block">{forn.nome}</span>
-                              {forn.instagram && (
-                                <a
-                                  href={`https://instagram.com/${forn.instagram.replace('@', '')}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-[9px] text-amber-700 hover:text-amber-800 font-medium tracking-wide inline-flex items-center gap-0.5 mt-0.5"
-                                >
-                                  📷 {forn.instagram}
-                                </a>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()
-            ) : (
-              // Listagem de Casamentos Reais
-              <div className="space-y-8">
-                <div className="text-center py-6">
-                  <span className="text-[9px] font-extrabold tracking-widest uppercase text-stone-400">Amor e Inspiração</span>
-                  <h2 className="font-serif-editorial text-3xl sm:text-5xl text-stone-900 font-light tracking-wide mt-1">Histórias de Casamentos</h2>
-                  <p className="text-xs text-stone-400 mt-2 uppercase tracking-wider font-semibold">Ensaios e Casamentos Reais com Detalhes e Fornecedores</p>
-                </div>
-
-                {realWeddings.length === 0 ? (
-                  <div className="text-center py-20 border border-dashed border-stone-200 rounded-xl bg-white text-stone-450 font-serif-editorial">
-                    <p className="text-sm">Nenhuma história de casamento cadastrada ainda.</p>
-                  </div>
-                ) : (
-                  <div className="columns-1 sm:columns-2 gap-6 space-y-6">
-                    {realWeddings.map((wed) => (
-                      <div
-                        key={wed.id}
-                        onClick={() => setSelectedWeddingId(wed.id)}
-                        className="break-inside-avoid inline-block w-full group cursor-pointer bg-white border border-stone-200 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 flex flex-col mb-6"
-                      >
-                        <div className="w-full bg-stone-50 overflow-hidden relative">
-                          <img
-                            src={wed.capa}
-                            alt={wed.titulo}
-                            className="w-full h-auto object-cover group-hover:scale-[1.02] transition-all duration-500"
-                            loading="lazy"
-                          />
-                        </div>
-                        <div className="p-6 flex-grow flex flex-col justify-between space-y-4">
-                          <div>
-                            <div className="flex items-center gap-3">
-                              <span className="text-[8px] font-bold uppercase tracking-wider text-stone-400 bg-stone-100 px-2 py-0.5 rounded">{wed.local}</span>
-                              <span className="text-[8px] text-stone-400 font-mono">{wed.data}</span>
-                            </div>
-                            <h3 className="font-serif-editorial text-lg text-stone-900 mt-3 font-light leading-snug group-hover:text-stone-700 transition-colors">
-                              {wed.titulo}
-                            </h3>
-                            <p className="text-stone-450 text-xs line-clamp-2 mt-2 leading-relaxed font-light">{wed.descricao}</p>
-                          </div>
-                          <span className="text-[9px] font-bold uppercase tracking-widest text-stone-900 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1 pt-2">
-                            Ver História Completa →
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Aba 1.3: Blog / Dicas (Público) */}
-        {activeTab === 'blog' && (
-          <div className="flex-grow flex flex-col space-y-8 animate-fade-in pb-12">
-            {selectedBlogPostId ? (
-              // Detalhes do Artigo Selecionado
-              (() => {
-                const post = blogPosts.find(p => p.id === selectedBlogPostId);
-                if (!post) return <p className="text-stone-450">Artigo não encontrado.</p>;
-                return (
-                  <div className="space-y-6 max-w-2xl mx-auto w-full">
-                    {/* Header */}
-                    <div className="text-center space-y-3">
-                      <button
-                        onClick={() => setSelectedBlogPostId(null)}
-                        className="px-3.5 py-1.5 border border-stone-200 text-stone-600 hover:text-stone-950 text-[9px] font-bold uppercase tracking-widest rounded bg-white transition-all shadow-2xs"
-                      >
-                        ← Voltar para Artigos
-                      </button>
-                      <div>
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200/50 px-2.5 py-0.5 rounded inline-block">{post.categoria}</span>
-                      </div>
-                      <h2 className="font-serif-editorial text-2xl sm:text-4xl text-stone-900 font-light tracking-wide px-2 leading-tight">
-                        {post.titulo}
-                      </h2>
-                      <p className="text-[9px] text-stone-400 font-mono">
-                        Publicado em {post.createdAt ? new Date(post.createdAt).toLocaleDateString('pt-BR') : 'Sem data'}
-                      </p>
-                    </div>
-
-                    {/* Imagem de Capa */}
-                    <div className="w-full rounded-xl overflow-hidden shadow-sm">
-                      <img src={post.capa} alt={post.titulo} className="w-full h-auto object-cover" />
-                    </div>
-
-                    {/* Conteúdo do Artigo */}
-                    <div className="bg-white border border-stone-200/60 p-6 sm:p-8 rounded-xl shadow-xs">
-                      <p className="text-stone-750 font-sans text-xs sm:text-sm leading-relaxed whitespace-pre-line font-light">
-                        {post.conteudo}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()
-            ) : (
-              // Listagem de Artigos do Blog
-              <div className="space-y-8">
-                <div className="text-center py-6">
-                  <span className="text-[9px] font-extrabold tracking-widest uppercase text-stone-400 font-sans">Guia e Dicas para Noivos</span>
-                  <h2 className="font-serif-editorial text-3xl sm:text-5xl text-stone-900 font-light tracking-wide mt-1">Dicas & Inspirações</h2>
-                  <p className="text-xs text-stone-400 mt-2 uppercase tracking-wider font-semibold">Tudo o que você precisa saber para planejar o ensaio e casamento perfeitos</p>
-                </div>
-
-                {blogPosts.length === 0 ? (
-                  <div className="text-center py-20 border border-dashed border-stone-200 rounded-xl bg-white text-stone-450 font-serif-editorial">
-                    <p className="text-sm">Nenhum artigo de dicas cadastrado ainda.</p>
-                  </div>
-                ) : (
-                  <div className="columns-1 sm:columns-2 gap-6 space-y-6">
-                    {blogPosts.map((post) => (
-                      <div
-                        key={post.id}
-                        onClick={() => setSelectedBlogPostId(post.id)}
-                        className="break-inside-avoid inline-block w-full group cursor-pointer bg-white border border-stone-200 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 flex flex-col mb-6"
-                      >
-                        <div className="w-full bg-stone-50 overflow-hidden relative">
-                          <img
-                            src={post.capa}
-                            alt={post.titulo}
-                            className="w-full h-auto object-cover group-hover:scale-[1.02] transition-all duration-500"
-                            loading="lazy"
-                          />
-                        </div>
-                        <div className="p-6 flex-grow flex flex-col justify-between space-y-4">
-                          <div>
-                            <span className="text-[8px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200/50 px-2 py-0.5 rounded inline-block">{post.categoria}</span>
-                            <h3 className="font-serif-editorial text-lg text-stone-900 mt-3 font-light leading-snug group-hover:text-stone-700 transition-colors">
-                              {post.titulo}
-                            </h3>
-                            <p className="text-stone-450 text-xs line-clamp-2 mt-2 leading-relaxed font-light">{post.conteudo}</p>
-                          </div>
-                          <span className="text-[9px] font-bold uppercase tracking-widest text-stone-900 group-hover:translate-x-1 transition-transform inline-flex items-center gap-1 pt-2">
-                            Ler Artigo Completo →
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Aba 1.4: Guia de Fornecedores (Público) */}
-        {activeTab === 'fornecedores' && (
-          <div className="flex-grow flex flex-col space-y-8 animate-fade-in pb-12">
-            {/* Header */}
-            <div className="text-center py-6">
-              <span className="text-[9px] font-extrabold tracking-widest uppercase text-stone-400 font-sans">Arsenal de Recomendações</span>
-              <h2 className="font-serif-editorial text-3xl sm:text-5xl text-stone-900 font-light tracking-wide mt-1">Guia de Fornecedores</h2>
-              <p className="text-xs text-stone-450 mt-2 uppercase tracking-wider font-semibold">Dicas essenciais e os melhores parceiros da cidade para realizar seu sonho</p>
-            </div>
-
-            {/* Categoria Selector */}
-            {(() => {
-              const catsList = categoriasFornecedores.length > 0 ? categoriasFornecedores : [
-                { id: 'aliancas', nome: 'Alianças' },
-                { id: 'buffet', nome: 'Buffet' },
-                { id: 'local', nome: 'Espaço / Local' },
-                { id: 'decoracao', nome: 'Decoração' },
-                { id: 'vestido', nome: 'Vestido de Noiva' },
-                { id: 'cerimonial', nome: 'Cerimonial' },
-                { id: 'musica', nome: 'DJ & Banda' },
-                { id: 'foto_video', nome: 'Foto & Vídeo' }
-              ];
-              return (
-                <>
-                  <div className="flex justify-center border-b border-stone-200 pb-3">
-                    <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-                      {catsList.map((cat) => (
-                        <button
-                          key={cat.id}
-                          onClick={() => setSelectedVendorCategory(cat.id)}
-                          className={`px-3.5 py-2 text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all rounded ${
-                            selectedVendorCategory === cat.id
-                              ? 'bg-stone-900 text-white shadow-sm'
-                              : 'text-stone-400 hover:text-stone-700 hover:bg-stone-100'
-                          }`}
-                        >
-                          {cat.nome}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Dicas / Explicação Card */}
-                  {(() => {
-                    const activeCat = catsList.find(c => c.id === selectedVendorCategory);
-                    const explanation = activeCat?.explicacao || 'Carregando dicas de planejamento...';
-                    return (
-                      <div className="max-w-3xl mx-auto w-full bg-white border border-stone-200/60 p-6 sm:p-8 rounded-xl shadow-xs space-y-4">
-                        <div className="flex items-center gap-2 text-stone-450 border-b border-stone-100 pb-3">
-                          <span className="text-[9px] font-extrabold tracking-widest uppercase font-sans">Como Escolher & Planejar</span>
-                          <span className="text-stone-300">•</span>
-                          <span className="font-serif-editorial italic text-xs capitalize text-stone-600">{activeCat?.nome || selectedVendorCategory}</span>
-                        </div>
-                        <p className="text-stone-750 font-sans text-xs sm:text-sm leading-relaxed whitespace-pre-line font-light">
-                          {explanation}
-                        </p>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Fornecedores Recomendados List */}
-                  <div className="space-y-6 max-w-4xl mx-auto w-full">
-                    <div className="text-center sm:text-left border-b border-stone-200 pb-2">
-                      <h3 className="font-serif-editorial text-xl sm:text-2xl text-stone-900 font-light tracking-wide">
-                        Fornecedores Recomendados
-                      </h3>
-                    </div>
-
-                    {(() => {
-                      const filteredVendors = fornecedores.filter(f => f.categoriaId === selectedVendorCategory);
-                      if (filteredVendors.length === 0) {
-                        return (
-                          <div className="text-center py-16 border border-dashed border-stone-200 rounded-xl bg-stone-50/50 text-stone-450 font-serif-editorial">
-                            <p className="text-sm">Nenhum fornecedor cadastrado nesta categoria ainda.</p>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                          {filteredVendors.map((vendor) => (
-                            <div 
-                              key={vendor.id}
-                              className="bg-white border border-stone-200 rounded-xl p-6 shadow-xs flex flex-col justify-between space-y-4 hover:shadow-md transition-all duration-300"
-                            >
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <h4 className="font-serif-editorial text-lg text-stone-900 font-medium tracking-wide">
-                                    {vendor.nome}
-                                  </h4>
-                                  {vendor.destaque && (
-                                    <span className="text-[8px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200/50 px-2 py-0.5 rounded">
-                                      ★ Recomendado
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-[9px] font-mono tracking-widest text-stone-400 block uppercase">
-                                  Cidade: {vendor.cidade || 'Não informada'}
-                                </span>
-                                <p className="text-stone-550 text-xs leading-relaxed font-light whitespace-pre-line">
-                                  {vendor.descricao}
-                                </p>
-                              </div>
-
-                              <div className="pt-4 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500 font-sans">
-                                <div className="flex flex-col">
-                                  <span className="text-[9px] uppercase tracking-wider text-stone-400 font-bold">Contato</span>
-                                  <span className="font-mono text-stone-850 font-medium text-[11px] mt-0.5">{vendor.contato}</span>
-                                </div>
-
-                                <div className="flex items-center gap-3">
-                                  {vendor.link_instagram && (
-                                    <a 
-                                      href={vendor.link_instagram.startsWith('http') ? vendor.link_instagram : `https://instagram.com/${vendor.link_instagram.replace('@', '')}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="w-7 h-7 bg-stone-50 hover:bg-stone-100 text-stone-600 hover:text-stone-900 border border-stone-200 rounded-full flex items-center justify-center transition-all"
-                                      title="Instagram"
-                                    >
-                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                                        <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-                                        <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37zM17.5 6.5h.01" />
-                                      </svg>
-                                    </a>
-                                  )}
-                                  {vendor.link_web && (
-                                    <a 
-                                      href={vendor.link_web.startsWith('http') ? vendor.link_web : `https://${vendor.link_web}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="w-7 h-7 bg-stone-50 hover:bg-stone-100 text-stone-600 hover:text-stone-900 border border-stone-200 rounded-full flex items-center justify-center transition-all"
-                                      title="Website"
-                                    >
-                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                                        <circle cx="12" cy="12" r="10" />
-                                        <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20" />
-                                      </svg>
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-        )}
-
-        {/* Aba 2: Admin Dashboard */}
-        {activeTab === 'admin' && (
-          !isAdminAuthenticated ? (
-            <div className="flex-grow flex items-center justify-center py-12 px-4 animate-scale-in">
-              <div className="bg-stone-900 border border-stone-850 text-white rounded-xl shadow-2xl max-w-sm w-full p-8 relative overflow-hidden">
-                {/* Visual decoration overlay */}
-                <div className="absolute inset-0 bg-[radial-gradient(#333_1px,transparent_1px)] [background-size:20px_20px] opacity-25"></div>
-                
-                <div className="relative z-10 space-y-6">
-                  <div className="text-center">
-                    <div className="w-10 h-10 bg-white/10 rounded flex items-center justify-center font-serif text-white font-light text-sm tracking-widest shadow-sm mx-auto mb-3">
-                      W
-                    </div>
-                    <span className="text-[9px] font-bold tracking-widest uppercase text-stone-400">Acesso Restrito</span>
-                    <h3 className="font-serif-editorial text-2xl text-white font-light mt-1">Painel do Fotógrafo</h3>
-                    <p className="text-[10px] text-stone-400 mt-1 uppercase tracking-widest">Identifique-se para gerenciar galerias</p>
-                  </div>
-
-                  {adminLoginError && (
-                    <div className="bg-red-950/80 border border-red-800 text-red-300 text-[10px] px-3.5 py-2.5 rounded-lg text-center font-semibold">
-                      {adminLoginError}
-                    </div>
-                  )}
-
-                  <form onSubmit={handleAdminLoginSubmit} className="space-y-4 pt-1">
-                    <div>
-                      <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">E-mail do Admin</label>
-                      <input
-                        type="email"
-                        required
-                        value={adminEmail}
-                        onChange={(e) => setAdminEmail(e.target.value)}
-                        placeholder="admin@wilksonfotografias.com.br"
-                        className="w-full px-3.5 py-2.5 border border-stone-800 rounded-lg text-xs font-sans focus:outline-none focus:border-white bg-stone-950/80 text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">Senha Administrativa</label>
-                      <input
-                        type="password"
-                        required
-                        value={adminPassword}
-                        onChange={(e) => setAdminPassword(e.target.value)}
-                        placeholder="••••••"
-                        className="w-full px-3.5 py-2.5 border border-stone-800 rounded-lg text-xs font-sans focus:outline-none focus:border-white bg-stone-950/80 text-white"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full py-3 bg-white hover:bg-stone-100 text-stone-900 font-sans text-xs font-bold uppercase tracking-widest rounded transition-all shadow-md mt-2"
-                    >
-                      Acessar Painel
-                    </button>
-                  </form>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <Suspense
-              fallback={
-                <div className="w-full max-w-5xl mx-auto py-24 flex flex-col items-center justify-center text-stone-500 gap-3">
-                  <div className="w-7 h-7 border-2 border-stone-300 border-t-stone-800 rounded-full animate-spin" />
-                  <span className="text-[11px] uppercase tracking-widest font-semibold">Carregando Painel Admin...</span>
-                </div>
-              }
-            >
-              <AdminDashboard
-                clientes={clientes}
-                eventos={eventos}
-                selecoes={selecoes}
-                portfolio={portfolio}
-                realWeddings={realWeddings}
-                blogPosts={blogPosts}
-                onAddCliente={handleAddCliente}
-                onDeleteCliente={handleDeleteCliente}
-                onMergeDuplicateClients={handleMergeDuplicateClients}
-                onAddEvento={handleAddEvento}
-                onUpdateEvento={handleUpdateEvento}
-                onAssociateClientToEvent={handleAssociateClientToEvent}
-                onBatchImportFormaturaClients={handleBatchImportFormaturaClients}
-                onSplitMergedSiblingsInTurma={handleSplitMergedSiblingsInTurma}
-                onMigrateTurmaVisiveisToChunks={handleMigrateTurmaVisiveisToChunks}
-                onSelectEventUpload={triggerEventUpload}
-                onSelectEventView={triggerEventView}
-                onConfirmPayment={handleConfirmPayment}
-                onSyncMercadoPagoPayments={handleSyncMercadoPagoPayments}
-                onDeleteEvento={handleDeleteEvento}
-                onPurgeEventStorage={handlePurgeEventStorage}
-                onMigrateEventToChunks={handleMigrateEventToChunks}
-                onIndexEventFaces={handleIndexEventFaces}
-                onClearEventFaces={handleClearEventFaces}
-                onImportGalleriesIntoTurma={handleImportGalleriesIntoTurma}
-                onUploadClientReferenceFace={handleUploadClientReferenceFace}
-                onUpdateTurmaClientData={handleUpdateTurmaClientData}
-                onUpdateTurmaGeneralPhotos={handleUpdateTurmaGeneralPhotos}
-                onSaveTurmaDistribution={handleSaveTurmaDistribution}
-                onReopenEvento={handleReopenEvento}
-                onReopenAlbum={handleReopenAlbum}
-                onToggleClientLockedPhotos={handleToggleClientLockedPhotos}
-                onAddPortfolioPhoto={handleAddPortfolioPhoto}
-                onDeletePortfolioPhoto={handleDeletePortfolioPhoto}
-                onLogout={handleAdminLogout}
-                onSetEventCover={handleSetEventCover}
-                onDeleteEventPhoto={handleDeleteEventPhoto}
-                onUpdatePhotoCategory={handleUpdatePhotoCategory}
-                onBulkUpdatePhotosCategory={handleBulkUpdatePhotosCategory}
-                onSetPortfolioCover={handleSetPortfolioCover}
-                onAddRealWedding={handleAddRealWedding}
-                onDeleteRealWedding={handleDeleteRealWedding}
-                onAddBlogPost={handleAddBlogPost}
-                onDeleteBlogPost={handleDeleteBlogPost}
-                onSetPortfolioBanner={handleSetPortfolioBanner}
-                onUnassociateClient={handleUnassociateClient}
-                onUpdateClientSelectionLimit={handleUpdateClientSelectionLimit}
-                onUpdateClientAlbumLimit={handleUpdateClientAlbumLimit}
-                onUpdateClientSelectionExtras={handleUpdateClientSelectionExtras}
-                contato={contato}
-                onSaveContato={handleSaveContato}
-                templateMensagem={templateMensagem}
-                onSaveTemplateMensagem={handleSaveTemplateMensagem}
-                templateAutocadastro={templateAutocadastro}
-                onSaveTemplateAutocadastro={handleSaveTemplateAutocadastro}
-                categoriasFornecedores={categoriasFornecedores}
-                fornecedores={fornecedores}
-                onSaveCategoryExplanation={handleSaveCategoryExplanation}
-                onAddVendor={handleAddVendor}
-                onUpdateVendor={handleUpdateVendor}
-                onDeleteVendor={handleDeleteVendor}
-                onAddCategoryFornecedor={handleAddCategoryFornecedor}
-                onDeleteCategoryFornecedor={handleDeleteCategoryFornecedor}
-                categoriasGaleria={categoriasGaleria}
-                onSaveCategoriasGaleria={handleSaveCategoriasGaleria}
-                activityLogs={activityLogs}
-                onDeleteActivityLog={handleDeleteActivityLog}
-                onClearAllActivityLogs={handleClearAllActivityLogs}
-              />
-            </Suspense>
-          )
-        )}
-
-        {/* Aba 3: Upload Queue Uploader Específico */}
-        {activeTab === 'uploader' && activeEvent && (
-          <div className="w-full flex flex-col items-center justify-center py-6 animate-scale-in">
+      <main className="flex-grow flex flex-col w-full">
+        {activeTab === 'uploader' && activeEvent ? (
+          <div className="w-full flex flex-col items-center justify-center py-6 px-4 animate-scale-in">
             <div className="w-full max-w-2xl bg-white border border-stone-200 border-b-0 rounded-t-xl px-6 py-4 flex items-center justify-between">
               <div>
-                <span className="text-[9px] uppercase tracking-widest text-stone-400 font-bold">Upload Ativo</span>
-                <h3 className="font-serif-editorial text-lg text-stone-900 mt-0.5">{activeEvent.titulo}</h3>
+                <span className="text-[9px] uppercase tracking-widest text-stone-400 font-bold">Upload Ativo (Cloudflare R2)</span>
+                <h3 className="font-serif text-lg text-stone-900 mt-0.5">{activeEvent.titulo}</h3>
               </div>
               <button
                 onClick={() => setActiveTab('admin')}
@@ -5531,7 +4726,7 @@ export default function App() {
                 Voltar ao Painel
               </button>
             </div>
-            
+
             <Suspense
               fallback={
                 <div className="w-full max-w-2xl bg-white border border-stone-200 rounded-b-xl py-16 flex flex-col items-center justify-center text-stone-500 gap-3">
@@ -5544,9 +4739,12 @@ export default function App() {
                 eventId={activeEvent.id}
                 categories={activeEvent.categorias_fotos || ['Destaques', 'Preparativos', 'Cerimônia', 'Recepção']}
                 existingPhotos={activeEvent.fotos || []}
-                isTurmaMode={Boolean(activeEvent.modo_turma)}
+                isTurmaMode={Boolean(activeEvent.modo_turma && effectivePlan.features.turmaMode)}
                 turmaClients={clientes}
                 linkedClientIds={activeEvent.clientes_permitidos || []}
+                storageUsedBytes={storageUsedBytes}
+                storageLimitBytes={effectivePlan.storageLimitBytes}
+                allowFaceRecognition={Boolean(effectivePlan.features.faceRecognition)}
                 onCreateClient={handleAddCliente}
                 onAssignTurmaPhotosBatch={(payload) => handleAssignTurmaPhotosBatch(activeEvent.id, payload)}
                 onUploadSuccess={handleUploadSuccess}
@@ -5555,295 +4753,81 @@ export default function App() {
               />
             </Suspense>
           </div>
+        ) : (
+          <Suspense
+            fallback={
+              <div className="w-full max-w-5xl mx-auto py-24 flex flex-col items-center justify-center text-stone-500 gap-3">
+                <div className="w-7 h-7 border-2 border-stone-300 border-t-stone-800 rounded-full animate-spin" />
+                <span className="text-[11px] uppercase tracking-widest font-semibold">Carregando Painel...</span>
+              </div>
+            }
+          >
+            <AdminDashboard
+              clientes={clientes}
+              eventos={eventos}
+              selecoes={selecoes}
+              photographerProfile={photographerProfile}
+              effectivePlan={effectivePlan}
+              storageUsedBytes={storageUsedBytes}
+              onOpenProfileModal={() => setShowProfileModal(true)}
+              onAddCliente={handleAddCliente}
+              onDeleteCliente={handleDeleteCliente}
+              onMergeDuplicateClients={handleMergeDuplicateClients}
+              onAddEvento={handleAddEvento}
+              onUpdateEvento={handleUpdateEvento}
+              onAssociateClientToEvent={handleAssociateClientToEvent}
+              onBatchImportFormaturaClients={handleBatchImportFormaturaClients}
+              onSplitMergedSiblingsInTurma={handleSplitMergedSiblingsInTurma}
+              onMigrateTurmaVisiveisToChunks={handleMigrateTurmaVisiveisToChunks}
+              onSelectEventUpload={triggerEventUpload}
+              onSelectEventView={triggerEventView}
+              onConfirmPayment={handleConfirmPayment}
+              onSyncMercadoPagoPayments={handleSyncMercadoPagoPayments}
+              onDeleteEvento={handleDeleteEvento}
+              onPurgeEventStorage={handlePurgeEventStorage}
+              onMigrateEventToChunks={handleMigrateEventToChunks}
+              onIndexEventFaces={handleIndexEventFaces}
+              onClearEventFaces={handleClearEventFaces}
+              onImportGalleriesIntoTurma={handleImportGalleriesIntoTurma}
+              onUploadClientReferenceFace={handleUploadClientReferenceFace}
+              onUpdateTurmaClientData={handleUpdateTurmaClientData}
+              onUpdateTurmaGeneralPhotos={handleUpdateTurmaGeneralPhotos}
+              onSaveTurmaDistribution={handleSaveTurmaDistribution}
+              onReopenEvento={handleReopenEvento}
+              onReopenAlbum={handleReopenAlbum}
+              onToggleClientLockedPhotos={handleToggleClientLockedPhotos}
+              onLogout={handleAdminLogout}
+              onSetEventCover={handleSetEventCover}
+              onDeleteEventPhoto={handleDeleteEventPhoto}
+              onUpdatePhotoCategory={handleUpdatePhotoCategory}
+              onBulkUpdatePhotosCategory={handleBulkUpdatePhotosCategory}
+              onUnassociateClient={handleUnassociateClient}
+              onUpdateClientSelectionLimit={handleUpdateClientSelectionLimit}
+              onUpdateClientAlbumLimit={handleUpdateClientAlbumLimit}
+              onUpdateClientSelectionExtras={handleUpdateClientSelectionExtras}
+              contato={contato}
+              onSaveContato={handleSaveContato}
+              templateMensagem={templateMensagem}
+              onSaveTemplateMensagem={handleSaveTemplateMensagem}
+              templateAutocadastro={templateAutocadastro}
+              onSaveTemplateAutocadastro={handleSaveTemplateAutocadastro}
+              categoriasGaleria={categoriasGaleria}
+              onSaveCategoriasGaleria={handleSaveCategoriasGaleria}
+              activityLogs={activityLogs}
+              onDeleteActivityLog={handleDeleteActivityLog}
+              onClearAllActivityLogs={handleClearAllActivityLogs}
+            />
+          </Suspense>
         )}
-
       </main>
 
-      {/* Modals rendered at root to avoid stacking context/scrolling issues */}
-      {lightboxIndex !== null && filteredPortfolio[lightboxIndex] && (
-        <div 
-          className="fixed inset-0 bg-stone-950/95 z-[99999] flex items-center justify-center p-4 backdrop-blur-md animate-fade-in"
-          onClick={() => setLightboxIndex(null)}
-        >
-          {/* Botão Fechar */}
-          <button
-            aria-label="Fechar visualização"
-            onClick={() => setLightboxIndex(null)}
-            className="absolute top-2 sm:top-4 right-2 sm:right-4 text-white hover:text-stone-300 focus:outline-none p-1.5 sm:p-2 bg-stone-900/30 hover:bg-stone-900/60 rounded-full transition-all z-10"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/>
-            </svg>
-          </button>
-
-          {/* Imagem Principal */}
-          <div className="relative max-w-4xl max-h-[80vh] flex items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
-            <img
-              src={filteredPortfolio[lightboxIndex].url}
-              alt={filteredPortfolio[lightboxIndex].name}
-              className="max-w-full max-h-[80vh] object-contain rounded shadow-2xl"
-            />
-            
-            {/* Botão Anterior */}
-            <button
-              aria-label="Foto anterior"
-              onClick={(e) => {
-                e.stopPropagation();
-                setLightboxIndex((prev) => (prev > 0 ? prev - 1 : filteredPortfolio.length - 1));
-              }}
-              className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 text-white hover:text-stone-300 focus:outline-none p-1.5 sm:p-2 bg-stone-900/30 hover:bg-stone-900/70 rounded-full transition-all"
-            >
-              <svg className="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"/>
-              </svg>
-            </button>
-
-            {/* Botão Próximo */}
-            <button
-              aria-label="Próxima foto"
-              onClick={(e) => {
-                e.stopPropagation();
-                setLightboxIndex((prev) => (prev < filteredPortfolio.length - 1 ? prev + 1 : 0));
-              }}
-              className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 text-white hover:text-stone-300 focus:outline-none p-1.5 sm:p-2 bg-stone-900/30 hover:bg-stone-900/70 rounded-full transition-all"
-            >
-              <svg className="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {showClientLogin && (
-        <div 
-          className="fixed inset-0 bg-stone-950/70 z-[99999] flex items-center justify-center p-4 backdrop-blur-sm"
-          onClick={() => {
-            setShowClientLogin(false);
-            setLoginError('');
-          }}
-        >
-          <div 
-            className="bg-white border border-stone-200 rounded-xl shadow-xl max-w-sm w-full p-6 animate-scale-in relative"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Botão Fechar */}
-            <button
-              onClick={() => {
-                setShowClientLogin(false);
-                setLoginError('');
-              }}
-              className="absolute top-4 right-4 text-stone-400 hover:text-stone-700"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/>
-              </svg>
-            </button>
-
-            <div className="space-y-4">
-              <div className="text-center">
-                <span className="text-[10px] font-bold tracking-widest uppercase text-stone-400">Área do Cliente</span>
-                <h3 className="font-serif-editorial text-xl text-stone-900 mt-1">Seleção de Fotos</h3>
-                <p className="text-[11px] text-stone-400 mt-1">
-                  {clientModalTab === 'login'
-                    ? 'Acesse com seu e-mail para continuar sua seleção.'
-                    : 'Cadastre-se rapidamente para escolher suas fotos.'}
-                </p>
-              </div>
-
-              {/* Seletor de Abas (Entrar / Autocadastro) */}
-              <div className="flex border border-stone-200 rounded-lg p-0.5 bg-stone-100/60 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => { setClientModalTab('login'); setLoginError(''); }}
-                  className={`flex-1 py-1.5 rounded-md transition-all text-center text-[10px] font-bold uppercase tracking-wider ${
-                    clientModalTab === 'login'
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-500 hover:text-stone-800'
-                  }`}
-                >
-                  Já tenho acesso
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setClientModalTab('register'); setLoginError(''); }}
-                  className={`flex-1 py-1.5 rounded-md transition-all text-center text-[10px] font-bold uppercase tracking-wider ${
-                    clientModalTab === 'register'
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-500 hover:text-stone-800'
-                  }`}
-                >
-                  Novo Cadastro
-                </button>
-              </div>
-
-              {loginError && (
-                <div className="bg-red-50 border border-red-250 text-red-650 text-[10px] px-3 py-2 rounded-lg text-center font-semibold">
-                  {loginError}
-                </div>
-              )}
-
-              {clientModalTab === 'login' ? (
-                <form onSubmit={handleGeneralLogin} className="space-y-3 pt-1">
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-500 mb-1.5">E-mail de Acesso</label>
-                    <input
-                      type="email"
-                      required
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="cliente@email.com"
-                      className="w-full px-3 py-2 border border-stone-200 rounded-lg text-xs font-sans focus:outline-none focus:border-stone-900 bg-stone-50/50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-500 mb-1.5">Senha de Acesso (se houver)</label>
-                    <input
-                      type="password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="••••••"
-                      className="w-full px-3 py-2 border border-stone-200 rounded-lg text-xs font-sans focus:outline-none focus:border-stone-900 bg-stone-50/50"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 bg-stone-900 hover:bg-stone-850 text-white font-sans text-xs font-bold uppercase tracking-widest rounded transition-all shadow mt-2"
-                  >
-                    Entrar na Seleção
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleGeneralRegister} className="space-y-2.5 pt-1">
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-500 mb-1">Nome Completo</label>
-                    <input
-                      type="text"
-                      required
-                      value={registerNome}
-                      onChange={(e) => setRegisterNome(e.target.value)}
-                      placeholder="Ex: Amanda Silva"
-                      className="w-full px-3 py-1.5 border border-stone-200 rounded-lg text-xs font-sans focus:outline-none focus:border-stone-900 bg-stone-50/50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-500 mb-1">E-mail</label>
-                    <input
-                      type="email"
-                      required
-                      value={registerEmail}
-                      onChange={(e) => setRegisterEmail(e.target.value)}
-                      placeholder="seu-email@exemplo.com"
-                      className="w-full px-3 py-1.5 border border-stone-200 rounded-lg text-xs font-sans focus:outline-none focus:border-stone-900 bg-stone-50/50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-500 mb-1">Telefone / WhatsApp</label>
-                    <input
-                      type="text"
-                      required
-                      value={registerTelefone}
-                      onChange={(e) => setRegisterTelefone(e.target.value)}
-                      placeholder="(99) 99999-9999"
-                      className="w-full px-3 py-1.5 border border-stone-200 rounded-lg text-xs font-sans focus:outline-none focus:border-stone-900 bg-stone-50/50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-widest text-stone-500 mb-1">Código da Galeria / Evento</label>
-                    <input
-                      type="text"
-                      required
-                      value={registerGalleryToken}
-                      onChange={(e) => setRegisterGalleryToken(e.target.value)}
-                      placeholder="Ex: casamento-rafaela-augusto"
-                      className="w-full px-3 py-1.5 border border-stone-200 rounded-lg text-xs font-sans focus:outline-none focus:border-stone-900 bg-stone-50/50"
-                    />
-                    <p className="text-[9px] text-stone-400 mt-1">Insira o código ou token que você recebeu do fotógrafo.</p>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 bg-stone-900 hover:bg-stone-850 text-white font-sans text-xs font-bold uppercase tracking-widest rounded transition-all shadow mt-2"
-                  >
-                    Cadastrar e Escolher Fotos
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Footer Fale Conosco Dinâmico (Estilo Revista) */}
-      {activeTab !== 'admin' && activeTab !== 'uploader' && (
-        <footer className="bg-stone-950 text-stone-300 py-12 px-6 border-t border-stone-850">
-          <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8">
-            {/* Coluna 1: Sobre */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 bg-white text-stone-950 rounded flex items-center justify-center font-serif text-xs font-bold tracking-widest">
-                  W
-                </div>
-                <span className="font-sans text-xs font-light tracking-[0.3em] text-white uppercase">WILKSON FOTOGRAFIAS</span>
-              </div>
-              <p className="text-[11px] text-stone-400 leading-relaxed font-light">
-                Especializado em registrar a essência, o amor e os momentos mais felizes de casamentos, ensaios e momentos marcantes.
-              </p>
-            </div>
-
-            {/* Coluna 2: Navegação Rápida */}
-            <div className="space-y-3">
-              <h4 className="text-[10px] font-bold uppercase tracking-widest text-white">Navegação</h4>
-              <div className="grid grid-cols-2 gap-2 text-[11px] text-stone-400 font-light">
-                <button onClick={() => { setActiveTab('client'); window.scrollTo(0,0); }} className="text-left hover:text-white transition-colors">Portfólio</button>
-                <button onClick={() => { setActiveTab('real-weddings'); window.scrollTo(0,0); }} className="text-left hover:text-white transition-colors">Histórias</button>
-                <button onClick={() => { setActiveTab('blog'); window.scrollTo(0,0); }} className="text-left hover:text-white transition-colors">Dicas</button>
-                <button onClick={() => { setShowClientLogin(true); }} className="text-left hover:text-white transition-colors">Área do Cliente</button>
-              </div>
-            </div>
-
-            {/* Coluna 3: Fale Conosco */}
-            <div className="space-y-3">
-              <h4 className="text-[10px] font-bold uppercase tracking-widest text-white">Fale Conosco</h4>
-              <ul className="space-y-2.5 text-[11px] text-stone-400 font-light">
-                {contato.telefone && <li>📞 {contato.telefone}</li>}
-                {contato.email && <li>✉️ <a href={`mailto:${contato.email}`} className="hover:text-white transition-colors">{contato.email}</a></li>}
-                {contato.endereco && <li>📍 {contato.endereco}</li>}
-                <li className="flex gap-2 pt-2.5">
-                  {contato.whatsapp && (
-                    <a 
-                      href={`https://wa.me/${contato.whatsapp.replace(/\D/g, '')}`} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 bg-emerald-950 text-emerald-300 border border-emerald-800 rounded text-[9px] font-bold uppercase tracking-wider hover:bg-emerald-900 transition-colors inline-flex items-center gap-1"
-                    >
-                      💬 WhatsApp
-                    </a>
-                  )}
-                  {contato.instagram && (
-                    <a 
-                      href={`https://instagram.com/${contato.instagram.replace('@', '')}`} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 bg-stone-900 text-stone-200 border border-stone-850 rounded text-[9px] font-bold uppercase tracking-wider hover:bg-stone-800 transition-colors inline-flex items-center gap-1"
-                    >
-                      📷 Instagram
-                    </a>
-                  )}
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="max-w-6xl mx-auto border-t border-stone-900 mt-8 pt-6 text-center text-[9px] text-stone-400 uppercase tracking-widest">
-            &copy; {new Date().getFullYear()} Wilkson Fotografias. Todos os direitos reservados.
-          </div>
-        </footer>
+      {showProfileModal && (
+        <PhotographerProfileModal
+          profile={photographerProfile}
+          storageUsedBytes={storageUsedBytes}
+          onSaveProfile={handleSavePhotographerProfile}
+          onClose={() => setShowProfileModal(false)}
+        />
       )}
     </div>
   );

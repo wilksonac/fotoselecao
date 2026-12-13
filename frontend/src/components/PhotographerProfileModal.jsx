@@ -1,0 +1,429 @@
+import React, { useState } from 'react';
+import {
+  PLAN_LIST,
+  FEATURE_LABELS,
+  getPhotographerPlan,
+  formatBytes,
+  getStorageUsagePercent
+} from '../lib/plans';
+import { uploadBlobToR2, deleteKeysFromR2 } from '../lib/r2Storage';
+
+const BRAND_PRESETS = [
+  { label: 'Preto Editorial', value: '#1c1917' },
+  { label: 'Âmbar Dourado', value: '#b45309' },
+  { label: 'Verde Oliva', value: '#3f6212' },
+  { label: 'Azul Marinho', value: '#1e3a5f' },
+  { label: 'Vinho Clássico', value: '#7f1d1d' },
+  { label: 'Terracota', value: '#9a3412' }
+];
+
+/**
+ * Modal de personalização da marca, contatos e visão do plano / cota de storage do fotógrafo.
+ */
+export default function PhotographerProfileModal({
+  profile,
+  storageUsedBytes = 0,
+  onSaveProfile,
+  onClose
+}) {
+  const effectivePlan = getPhotographerPlan(profile);
+  const canCustomBrand = Boolean(effectivePlan.features.customBranding);
+
+  const [studioName, setStudioName] = useState(profile?.studio_name || '');
+  const [nome, setNome] = useState(profile?.nome || '');
+  const [brandColor, setBrandColor] = useState(profile?.brand_color || '#1c1917');
+  const [watermarkText, setWatermarkText] = useState(profile?.watermark_text || profile?.studio_name || '');
+  const [logoUrl, setLogoUrl] = useState(profile?.logo_url || '');
+  const [logoStoragePath, setLogoStoragePath] = useState(profile?.logo_storage_path || '');
+  const [telefone, setTelefone] = useState(profile?.telefone || '');
+  const [whatsapp, setWhatsapp] = useState(profile?.whatsapp || '');
+  const [instagram, setInstagram] = useState(profile?.instagram || '');
+  const [email, setEmail] = useState(profile?.email || '');
+  const [endereco, setEndereco] = useState(profile?.endereco || '');
+
+  const [activeSubTab, setActiveSubTab] = useState('brand'); // 'brand' | 'plan'
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const usagePercent = getStorageUsagePercent(storageUsedBytes, effectivePlan.storageLimitBytes);
+
+  const handleLogoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!canCustomBrand) {
+      setFeedback('Upload de logo personalizada disponível a partir do plano Pro.');
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    setFeedback('');
+    try {
+      const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+      const relPath = `branding/logo_${Date.now()}.${ext}`;
+      const uploaded = await uploadBlobToR2(file, {
+        relativePath: relPath,
+        contentType: file.type || 'image/png'
+      });
+
+      if (logoStoragePath) {
+        deleteKeysFromR2([logoStoragePath]).catch(() => {});
+      }
+
+      setLogoUrl(uploaded.publicUrl);
+      setLogoStoragePath(uploaded.storagePath);
+      setFeedback('Logo enviada com sucesso! Clique em Salvar para aplicar.');
+    } catch (err) {
+      setFeedback(`Erro ao enviar logo: ${err.message}`);
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    if (logoStoragePath) {
+      deleteKeysFromR2([logoStoragePath]).catch(() => {});
+    }
+    setLogoUrl('');
+    setLogoStoragePath('');
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setIsSaving(true);
+    setFeedback('');
+    try {
+      await onSaveProfile({
+        studio_name: studioName.trim() || 'Meu Estúdio',
+        nome: nome.trim() || studioName.trim(),
+        brand_color: canCustomBrand ? brandColor : '#1c1917',
+        watermark_text: watermarkText.trim() || studioName.trim().toUpperCase(),
+        logo_url: canCustomBrand ? logoUrl : '',
+        logo_storage_path: canCustomBrand ? logoStoragePath : '',
+        telefone: telefone.trim(),
+        whatsapp: String(whatsapp || telefone || '').replace(/\D/g, ''),
+        instagram: instagram.trim(),
+        email: email.trim(),
+        endereco: endereco.trim()
+      });
+      setFeedback('Perfil salvo com sucesso!');
+      setTimeout(() => onClose(), 600);
+    } catch (err) {
+      setFeedback(`Erro ao salvar: ${err.message}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-stone-200 overflow-hidden my-8">
+        {/* Header */}
+        <div className="px-6 py-5 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+          <div>
+            <h2 className="font-serif text-2xl font-semibold text-stone-900">Minha Marca & Plano</h2>
+            <p className="text-xs text-stone-500">
+              Personalize como suas galerias aparecem para seus clientes e acompanhe seu plano.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-full bg-white border border-stone-200 text-stone-500 hover:text-stone-900 flex items-center justify-center"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Sub-tabs */}
+        <div className="px-6 pt-4 flex gap-2 border-b border-stone-100">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('brand')}
+            className={`pb-3 px-3 text-xs font-semibold border-b-2 transition-colors ${
+              activeSubTab === 'brand'
+                ? 'border-stone-900 text-stone-900'
+                : 'border-transparent text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            Identidade Visual & Contatos
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('plan')}
+            className={`pb-3 px-3 text-xs font-semibold border-b-2 transition-colors ${
+              activeSubTab === 'plan'
+                ? 'border-stone-900 text-stone-900'
+                : 'border-transparent text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            Meu Plano ({effectivePlan.name}) & Armazenamento
+          </button>
+        </div>
+
+        {activeSubTab === 'brand' ? (
+          <form onSubmit={handleSave} className="p-6 space-y-5 max-h-[72vh] overflow-y-auto">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Nome do Estúdio / Marca *</label>
+                <input
+                  type="text"
+                  required
+                  value={studioName}
+                  onChange={(e) => setStudioName(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Seu Nome</label>
+                <input
+                  type="text"
+                  value={nome}
+                  onChange={(e) => setNome(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Texto padrão da Marca d’Água</label>
+              <input
+                type="text"
+                value={watermarkText}
+                onChange={(e) => setWatermarkText(e.target.value)}
+                placeholder="Ex: ANA SILVA FOTOGRAFIA"
+                className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            {/* Logo & Cor (Pro+) */}
+            <div className={`p-4 rounded-2xl border ${canCustomBrand ? 'bg-stone-50 border-stone-200' : 'bg-amber-50/60 border-amber-200'}`}>
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-semibold text-stone-900">Logo e Cor da Marca</span>
+                {!canCustomBrand && (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                    Disponível no Plano Pro
+                  </span>
+                )}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4 items-center">
+                <div>
+                  <label className="block text-[11px] text-stone-600 mb-1.5">Logo do Estúdio (PNG/SVG/WebP)</label>
+                  {logoUrl ? (
+                    <div className="flex items-center gap-3">
+                      <img src={logoUrl} alt="Logo" className="h-12 max-w-[140px] object-contain rounded-lg border border-stone-200 bg-white p-1" />
+                      <button
+                        type="button"
+                        onClick={handleRemoveLogo}
+                        className="text-xs text-red-600 hover:underline"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  ) : (
+                    <label
+                      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium border ${
+                        canCustomBrand
+                          ? 'bg-white border-stone-300 text-stone-700 hover:bg-stone-100 cursor-pointer'
+                          : 'bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed'
+                      }`}
+                    >
+                      {isUploadingLogo ? 'Enviando...' : 'Enviar Logo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={!canCustomBrand || isUploadingLogo}
+                        onChange={handleLogoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-stone-600 mb-1.5">Cor Principal</label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {BRAND_PRESETS.map((preset) => (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        disabled={!canCustomBrand}
+                        onClick={() => setBrandColor(preset.value)}
+                        title={preset.label}
+                        style={{ backgroundColor: preset.value }}
+                        className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                          brandColor === preset.value ? 'border-amber-500 scale-110' : 'border-white shadow'
+                        } ${!canCustomBrand ? 'opacity-40 cursor-not-allowed' : ''}`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      disabled={!canCustomBrand}
+                      value={brandColor}
+                      onChange={(e) => setBrandColor(e.target.value)}
+                      className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Telefone / WhatsApp</label>
+                <input
+                  type="text"
+                  value={telefone}
+                  onChange={(e) => {
+                    setTelefone(e.target.value);
+                    setWhatsapp(e.target.value.replace(/\D/g, ''));
+                  }}
+                  placeholder="(11) 99999-9999"
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Instagram</label>
+                <input
+                  type="text"
+                  value={instagram}
+                  onChange={(e) => setInstagram(e.target.value)}
+                  placeholder="@seuestudio"
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">E-mail de Contato</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Cidade / Endereço</label>
+                <input
+                  type="text"
+                  value={endereco}
+                  onChange={(e) => setEndereco(e.target.value)}
+                  placeholder="São Paulo - SP"
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+            </div>
+
+            {feedback && (
+              <div className="p-3 rounded-xl bg-stone-100 text-stone-800 text-xs font-medium">
+                {feedback}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="p-6 space-y-6 max-h-[72vh] overflow-y-auto">
+            {/* Resumo do Storage */}
+            <div className="p-5 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-xs uppercase tracking-wider text-stone-400 font-semibold">Plano Atual</span>
+                  <h3 className="text-xl font-serif font-semibold text-stone-900">
+                    {effectivePlan.name} — {effectivePlan.priceLabel}
+                  </h3>
+                </div>
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-stone-900 text-white">
+                  {effectivePlan.badge}
+                </span>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs text-stone-600 mb-1">
+                  <span>Armazenamento utilizado (Cloudflare R2)</span>
+                  <span className="font-semibold">
+                    {formatBytes(storageUsedBytes)} / {formatBytes(effectivePlan.storageLimitBytes)} ({usagePercent}%)
+                  </span>
+                </div>
+                <div className="w-full h-2.5 bg-stone-200 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      usagePercent >= 90 ? 'bg-red-500' : usagePercent >= 70 ? 'bg-amber-500' : 'bg-emerald-600'
+                    }`}
+                    style={{ width: `${usagePercent}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Recursos do Plano */}
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-3">
+                Recursos liberados na sua conta
+              </h4>
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                {Object.entries(FEATURE_LABELS).map(([key, meta]) => {
+                  const enabled = Boolean(effectivePlan.features[key]);
+                  return (
+                    <div
+                      key={key}
+                      className={`p-3 rounded-xl border text-xs flex items-center justify-between ${
+                        enabled
+                          ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                          : 'bg-stone-50 border-stone-200 text-stone-400'
+                      }`}
+                    >
+                      <span>{meta.label}</span>
+                      <span className="font-semibold">
+                        {enabled ? '✓ Ativo' : `Plano ${meta.minPlan}`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Comparativo rápido */}
+            <div className="grid sm:grid-cols-3 gap-3">
+              {PLAN_LIST.map((p) => (
+                <div
+                  key={p.id}
+                  className={`p-3.5 rounded-2xl border text-xs ${
+                    p.id === effectivePlan.id
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-200 bg-white text-stone-700'
+                  }`}
+                >
+                  <div className="font-semibold text-sm">{p.name}</div>
+                  <div className={`text-[11px] mb-2 ${p.id === effectivePlan.id ? 'text-amber-300' : 'text-stone-500'}`}>
+                    {p.priceLabel} · {p.storageLabel}
+                  </div>
+                  {p.id === effectivePlan.id ? (
+                    <span className="text-[11px] font-semibold text-emerald-400">Seu plano atual</span>
+                  ) : (
+                    <span className="text-[11px] text-stone-400">Solicite upgrade com o suporte</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

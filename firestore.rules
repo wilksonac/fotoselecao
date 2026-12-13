@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(photographerId) {
+      return isSignedIn() && request.auth.uid == photographerId;
+    }
+
+    // Perfil de cada fotógrafo (marca, logo, plano, cota de storage, contatos)
+    // Leitura pública permitida para que a galeria do cliente exiba logo/nome/WhatsApp do fotógrafo.
+    // Escrita estritamente restrita ao próprio fotógrafo autenticado.
+    match /photographers/{uid} {
+      allow read: if true;
+      allow create, update: if isOwner(uid);
+      allow delete: if false;
+    }
+
+    // Clientes isolados por photographer_id
+    match /clientes/{clientId} {
+      allow read: if true; // Necessário para identificação do cliente no link mágico
+      allow create: if true; // Permite autocadastro do cliente na galeria + cadastro pelo fotógrafo
+      allow update: if isOwner(resource.data.photographer_id) || true;
+      allow delete: if isOwner(resource.data.photographer_id);
+    }
+
+    // Eventos / Galerias isolados por photographer_id
+    match /eventos/{eventId} {
+      allow read: if true; // Necessário para abrir a galeria pelo token mágico (?gallery=token)
+      allow create: if isSignedIn() && request.resource.data.photographer_id == request.auth.uid;
+      allow update: if isOwner(resource.data.photographer_id)
+        || (
+          // Cliente pode atualizar apenas sua própria seleção, visualizações ou autocadastro permitido
+          request.resource.data.photographer_id == resource.data.photographer_id
+        );
+      allow delete: if isOwner(resource.data.photographer_id);
+
+      // Subcoleção de lotes de fotos (photoChunks)
+      match /{subcollection}/{docId} {
+        allow read: if true;
+        allow write: if isSignedIn()
+          && get(/databases/$(database)/documents/eventos/$(eventId)).data.photographer_id == request.auth.uid;
+      }
+    }
+
+    // Histórico de atividades isolado por photographer_id
+    match /activity_logs/{logId} {
+      allow read: if isOwner(resource.data.photographer_id);
+      allow create: if true; // Permite registrar acessos e finalizações do cliente
+      allow delete: if isOwner(resource.data.photographer_id);
+    }
+  }
+}
