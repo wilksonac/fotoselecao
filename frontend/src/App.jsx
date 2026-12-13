@@ -29,7 +29,7 @@ import {
   migrateEventToChunks,
   deleteEventChunkedPhotos
 } from './lib/photoChunks';
-import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc, arrayUnion, deleteField, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
+import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc, arrayUnion, deleteField, increment, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -1137,6 +1137,15 @@ export default function App() {
       cena: uploadedFileData.cena || '',
       destaque: !!uploadedFileData.destaque
     };
+
+    // Debita 1 crédito do saldo do fotógrafo quando o envio consumiu crédito (modo Créditos ou Híbrido)
+    if (uploadedFileData.consumedCredit && db && currentUser?.uid) {
+      updateDoc(doc(db, 'photographers', currentUser.uid), {
+        photo_credits_balance: increment(-1),
+        photo_credits_used: increment(1),
+        updated_at: new Date().toISOString()
+      }).catch((err) => console.error('[CREDITS] Erro ao debitar crédito de foto:', err));
+    }
 
     if (db) {
       if (targetEvent.fotos_em_lotes) {
@@ -4713,35 +4722,63 @@ export default function App() {
               {studioDisplayName}
             </h1>
             <p className="text-[10px] text-stone-400 uppercase tracking-widest leading-none">
-              FOTOSELECAO · Plano {effectivePlan.name}
+              FOTOSELECAO ·{' '}
+              {effectivePlan.billingMode === 'credits'
+                ? 'Modo Créditos'
+                : effectivePlan.billingMode === 'hybrid'
+                ? `Híbrido · ${effectivePlan.name}`
+                : `Plano ${effectivePlan.name}`}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {/* Medidor de Storage R2 do Fotógrafo */}
+          {/* Medidor de Storage R2 / Saldo de Créditos do Fotógrafo */}
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
-            title="Ver detalhes do plano e armazenamento"
+            title="Ver detalhes do plano, créditos e armazenamento"
             className="hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-stone-50 border border-stone-200 hover:border-stone-300 transition-colors"
           >
-            <div className="text-left">
-              <div className="text-[10px] font-semibold text-stone-700 leading-none">
-                {formatBytes(storageUsedBytes)} / {formatBytes(effectivePlan.storageLimitBytes)}
-              </div>
-              <div className="w-24 h-1.5 bg-stone-200 rounded-full overflow-hidden mt-1">
-                <div
-                  className={`h-full rounded-full ${
-                    storagePct >= 90 ? 'bg-red-500' : storagePct >= 70 ? 'bg-amber-500' : 'bg-emerald-600'
-                  }`}
-                  style={{ width: `${storagePct}%` }}
-                />
-              </div>
-            </div>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-900 text-white">
-              {effectivePlan.name}
-            </span>
+            {effectivePlan.billingMode === 'credits' ? (
+              <>
+                <div className="text-left">
+                  <div className="text-[10px] font-bold text-stone-800 leading-none">
+                    🎟️ {effectivePlan.creditsBalance.toLocaleString('pt-BR')} créditos
+                  </div>
+                  <div className="text-[9px] text-stone-500 mt-1 leading-none">
+                    {effectivePlan.creditsUsed.toLocaleString('pt-BR')} fotos enviadas
+                  </div>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-600 text-white">
+                  Créditos
+                </span>
+              </>
+            ) : (
+              <>
+                <div className="text-left">
+                  <div className="text-[10px] font-semibold text-stone-700 leading-none">
+                    {formatBytes(storageUsedBytes)} / {formatBytes(effectivePlan.storageLimitBytes)}
+                  </div>
+                  <div className="w-24 h-1.5 bg-stone-200 rounded-full overflow-hidden mt-1">
+                    <div
+                      className={`h-full rounded-full ${
+                        storagePct >= 90 ? 'bg-red-500' : storagePct >= 70 ? 'bg-amber-500' : 'bg-emerald-600'
+                      }`}
+                      style={{ width: `${storagePct}%` }}
+                    />
+                  </div>
+                </div>
+                {effectivePlan.billingMode === 'hybrid' && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                    🎟️ {effectivePlan.creditsBalance.toLocaleString('pt-BR')}
+                  </span>
+                )}
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-900 text-white">
+                  {effectivePlan.name}
+                </span>
+              </>
+            )}
           </button>
 
           <button
@@ -4812,6 +4849,8 @@ export default function App() {
                 linkedClientIds={activeEvent.clientes_permitidos || []}
                 storageUsedBytes={storageUsedBytes}
                 storageLimitBytes={effectivePlan.storageLimitBytes}
+                billingMode={effectivePlan.billingMode}
+                creditsBalance={effectivePlan.creditsBalance}
                 allowFaceRecognition={Boolean(effectivePlan.features.faceRecognition)}
                 onCreateClient={handleAddCliente}
                 onAssignTurmaPhotosBatch={(payload) => handleAssignTurmaPhotosBatch(activeEvent.id, payload)}

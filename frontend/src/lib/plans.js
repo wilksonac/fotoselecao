@@ -1,7 +1,11 @@
 /**
- * Catálogo central de planos do FOTOSELECAO (SaaS Multi-Fotógrafo).
- * Cada fotógrafo possui `plan` ("starter" | "pro" | "studio") e opcionalmente
- * `plan_overrides` no documento `photographers/{uid}` para liberações manuais.
+ * Catálogo central de planos híbridos do FOTOSELECAO (SaaS Multi-Fotógrafo).
+ * - Planos Mensais (Nuvem por GB): referência 50% do Alboom Proof Gallery.
+ * - Pacotes de Créditos (1 foto = 1 crédito consumível, sem validade): referência 60% da Selpics.
+ * - Modos de cobrança (`billing_mode`):
+ *   - "storage": Assinatura mensal por espaço na nuvem (apagar galeria libera espaço).
+ *   - "credits": Pré-pago por créditos de fotos (1 foto enviada = 1 crédito consumido, sem mensalidade).
+ *   - "hybrid": Assinatura mensal por espaço + créditos extras quando ultrapassar o limite de GB.
  */
 
 export const MB = 1024 * 1024;
@@ -23,6 +27,85 @@ export function isSuperAdminEmail(email) {
   return getSuperAdminEmails().includes(normalized);
 }
 
+export const BILLING_MODES = {
+  storage: {
+    id: 'storage',
+    label: 'Mensal (Nuvem)',
+    shortLabel: 'Mensal',
+    description: 'Armazenamento mensal por GB na nuvem. Excluir galerias antigas libera espaço.'
+  },
+  credits: {
+    id: 'credits',
+    label: 'Créditos (Selpics)',
+    shortLabel: 'Créditos',
+    description: 'Sem mensalidade. Cada foto enviada consome 1 crédito definitivo (créditos não expiram).'
+  },
+  hybrid: {
+    id: 'hybrid',
+    label: 'Híbrido (Mensal + Créditos)',
+    shortLabel: 'Híbrido',
+    description: 'Usa o espaço do plano mensal e, se precisar subir mais fotos, consome do saldo de créditos.'
+  }
+};
+
+export const BILLING_MODE_LIST = [
+  BILLING_MODES.storage,
+  BILLING_MODES.credits,
+  BILLING_MODES.hybrid
+];
+
+export const WELCOME_BONUS_CREDITS = 200;
+
+/**
+ * Pacotes de Créditos de Fotos (padrão Selpics — 60% do valor de referência).
+ * 1 foto enviada = 1 crédito consumível (não expira, não retorna ao excluir galeria).
+ */
+export const CREDIT_PACKS = [
+  {
+    id: 'credits_1000',
+    name: 'Pack 1.000',
+    credits: 1000,
+    price: 11.9,
+    priceLabel: 'R$ 11,90',
+    unitCostLabel: 'R$ 0,012 / foto',
+    badge: 'Inicial',
+    tagline: 'Ideal para ensaios e eventos pontuais'
+  },
+  {
+    id: 'credits_3000',
+    name: 'Pack 3.000',
+    credits: 3000,
+    price: 15.9,
+    priceLabel: 'R$ 15,90',
+    unitCostLabel: 'R$ 0,005 / foto',
+    badge: 'Mais Vendido',
+    tagline: 'Melhor custo-benefício para casamentos e festas'
+  },
+  {
+    id: 'credits_8000',
+    name: 'Pack 8.000',
+    credits: 8000,
+    price: 35.9,
+    priceLabel: 'R$ 35,90',
+    unitCostLabel: 'R$ 0,004 / foto',
+    badge: 'Volume',
+    tagline: 'Para quem fotografa vários eventos por mês'
+  },
+  {
+    id: 'credits_15000',
+    name: 'Pack 15.000',
+    credits: 15000,
+    price: 59.9,
+    priceLabel: 'R$ 59,90',
+    unitCostLabel: 'R$ 0,004 / foto',
+    badge: 'Estúdio',
+    tagline: 'Alto volume para formaturas e equipes'
+  }
+];
+
+/**
+ * Planos Mensais por Espaço na Nuvem (referência 50% do Alboom Proof Gallery).
+ */
 export const PLANS = {
   starter: {
     id: 'starter',
@@ -53,13 +136,13 @@ export const PLANS = {
   },
   pro: {
     id: 'pro',
-    name: 'Pro',
+    name: 'Pro 5 GB',
     badge: 'Mais Popular',
     tagline: 'Para fotógrafos de casamentos, ensaios e eventos',
-    priceMonthly: 49.9,
-    priceLabel: 'R$ 49,90/mês',
-    storageLimitBytes: 3 * GB, // 3 GB
-    storageLabel: '3 GB',
+    priceMonthly: 19.5,
+    priceLabel: 'R$ 19,50/mês',
+    storageLimitBytes: 5 * GB, // 5 GB
+    storageLabel: '5 GB',
     maxActiveGalleries: 999,
     features: {
       customBranding: true,
@@ -72,7 +155,7 @@ export const PLANS = {
     },
     highlights: [
       'Galerias ativas ilimitadas',
-      '3 GB de armazenamento rápido (R2)',
+      '5 GB de armazenamento rápido (R2)',
       'Sua logo e cores na galeria do cliente',
       'Cobrança automática de fotos extras (Pix/Mercado Pago)',
       'Seleção de Álbum + E-mails automáticos'
@@ -80,13 +163,13 @@ export const PLANS = {
   },
   studio: {
     id: 'studio',
-    name: 'Studio',
+    name: 'Studio 20 GB',
     badge: 'Completo',
     tagline: 'Para formaturas, grandes eventos e equipes',
-    priceMonthly: 99.9,
-    priceLabel: 'R$ 99,90/mês',
-    storageLimitBytes: 10 * GB, // 10 GB
-    storageLabel: '10 GB',
+    priceMonthly: 39.5,
+    priceLabel: 'R$ 39,50/mês',
+    storageLimitBytes: 20 * GB, // 20 GB
+    storageLabel: '20 GB',
     maxActiveGalleries: 999,
     features: {
       customBranding: true,
@@ -99,15 +182,41 @@ export const PLANS = {
     },
     highlights: [
       'Tudo do plano Pro incluso',
-      '10 GB de armazenamento rápido (R2)',
+      '20 GB de armazenamento rápido (R2)',
       'Modo Turma / Formatura + Importação de alunos',
       'Reconhecimento Facial (busca por selfie)',
       'Integração WhatsApp Oficial (Meta Cloud API)'
     ]
+  },
+  master: {
+    id: 'master',
+    name: 'Master 70 GB',
+    badge: 'Alto Volume',
+    tagline: 'Para grandes estúdios e produtoras de eventos',
+    priceMonthly: 59.5,
+    priceLabel: 'R$ 59,50/mês',
+    storageLimitBytes: 70 * GB, // 70 GB
+    storageLabel: '70 GB',
+    maxActiveGalleries: 999,
+    features: {
+      customBranding: true,
+      onlinePayment: true,
+      emailNotifications: true,
+      officialWhatsApp: true,
+      turmaMode: true,
+      faceRecognition: true,
+      albumSelection: true
+    },
+    highlights: [
+      'Tudo do plano Studio incluso',
+      '70 GB de armazenamento rápido (R2)',
+      'Prioridade máxima para equipes e formaturas',
+      'Suporte direto com a administração'
+    ]
   }
 };
 
-export const PLAN_LIST = [PLANS.starter, PLANS.pro, PLANS.studio];
+export const PLAN_LIST = [PLANS.starter, PLANS.pro, PLANS.studio, PLANS.master];
 
 export const FEATURE_LABELS = {
   customBranding: {
@@ -140,14 +249,31 @@ export const FEATURE_LABELS = {
   }
 };
 
+export function getPhotographerBillingMode(profile) {
+  const mode = String(profile?.billing_mode || 'storage').trim().toLowerCase();
+  if (BILLING_MODES[mode]) return mode;
+  return 'storage';
+}
+
+export function getPhotographerCreditsBalance(profile) {
+  return Math.max(0, Math.floor(Number(profile?.photo_credits_balance) || 0));
+}
+
 /**
- * Resolve o plano efetivo de um fotógrafo considerando overrides manuais no Firestore.
+ * Resolve o plano efetivo de um fotógrafo considerando `billing_mode` e overrides manuais no Firestore.
+ * No modo `credits` (padrão Selpics), recursos do plano Pro e galerias ilimitadas ficam liberados automaticamente.
  */
 export function getPhotographerPlan(profile) {
+  const billingMode = getPhotographerBillingMode(profile);
   const planId = profile?.plan && PLANS[profile.plan] ? profile.plan : 'starter';
   const base = PLANS[planId];
   const overrides = profile?.plan_overrides || {};
   const featureOverrides = overrides.features || {};
+
+  const isCreditsOnly = billingMode === 'credits';
+  const baseFeatures = isCreditsOnly && planId === 'starter'
+    ? PLANS.pro.features
+    : base.features;
 
   const storageLimitBytes =
     typeof profile?.storage_limit_bytes === 'number' && profile.storage_limit_bytes > 0
@@ -159,14 +285,19 @@ export function getPhotographerPlan(profile) {
   const maxActiveGalleries =
     typeof overrides.maxActiveGalleries === 'number' && overrides.maxActiveGalleries > 0
       ? overrides.maxActiveGalleries
+      : isCreditsOnly
+      ? 999
       : base.maxActiveGalleries;
 
   return {
     ...base,
+    billingMode,
+    creditsBalance: getPhotographerCreditsBalance(profile),
+    creditsUsed: Math.max(0, Math.floor(Number(profile?.photo_credits_used) || 0)),
     storageLimitBytes,
     maxActiveGalleries,
     features: {
-      ...base.features,
+      ...baseFeatures,
       ...featureOverrides
     }
   };
@@ -200,9 +331,18 @@ export function slugifyStudioName(name = '') {
     .slice(0, 48);
 }
 
-export function createDefaultPhotographerProfile({ uid, email, displayName = '', studioName = '', whatsapp = '', plan = 'starter' }) {
+export function createDefaultPhotographerProfile({
+  uid,
+  email,
+  displayName = '',
+  studioName = '',
+  whatsapp = '',
+  plan = 'starter',
+  billingMode = 'storage'
+}) {
   const resolvedStudio = (studioName || displayName || 'Meu Estúdio Fotográfico').trim();
   const resolvedPlan = PLANS[plan] ? plan : 'starter';
+  const resolvedMode = BILLING_MODES[billingMode] ? billingMode : 'storage';
   return {
     uid,
     email: String(email || '').trim().toLowerCase(),
@@ -219,6 +359,9 @@ export function createDefaultPhotographerProfile({ uid, email, displayName = '',
     instagram: '',
     endereco: '',
     plan: resolvedPlan,
+    billing_mode: resolvedMode,
+    photo_credits_balance: WELCOME_BONUS_CREDITS,
+    photo_credits_used: 0,
     storage_used_bytes: 0,
     storage_limit_bytes: PLANS[resolvedPlan].storageLimitBytes,
     mercado_pago_token: '',

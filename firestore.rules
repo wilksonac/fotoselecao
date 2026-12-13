@@ -21,16 +21,26 @@ service cloud.firestore {
     match /photographers/{uid} {
       allow read: if true;
       allow create: if isOwner(uid)
-        && (!('plan' in request.resource.data) || request.resource.data.plan == 'starter' || isSuperAdmin());
+        && (!('plan' in request.resource.data) || request.resource.data.plan == 'starter' || isSuperAdmin())
+        && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 200 || isSuperAdmin());
       allow update: if isSuperAdmin()
         || (
           isOwner(uid)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
             'plan',
+            'billing_mode',
             'storage_limit_bytes',
             'plan_overrides',
             'account_status'
           ])
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['photo_credits_balance', 'photo_credits_used'])
+            || (
+              request.resource.data.photo_credits_balance is int
+              && request.resource.data.photo_credits_balance >= 0
+              && request.resource.data.photo_credits_balance <= resource.data.photo_credits_balance
+            )
+          )
         );
       allow delete: if false;
     }

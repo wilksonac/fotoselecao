@@ -158,6 +158,8 @@ export default function UploadQueue({
   linkedClientIds = [],
   storageUsedBytes = 0,
   storageLimitBytes = null,
+  billingMode = 'storage',
+  creditsBalance = 0,
   allowFaceRecognition = true,
   onCreateClient = null,
   onAssignTurmaPhotosBatch = null,
@@ -169,6 +171,7 @@ export default function UploadQueue({
   const [concurrencyLimit, setConcurrencyLimit] = useState(6);
   const [useMock, setUseMock] = useState(false);
   const uploadedBytesSessionRef = useRef(0);
+  const consumedCreditsSessionRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isCheckingDuplicates, setIsCheckingDuplicates] = useState(false);
 
@@ -486,15 +489,41 @@ const compressImage = (file, highQuality = false) => {
       const { mainBlob: fileToUpload, thumbBlob } = await compressImage(item.file, !!item.highQuality);
       const totalUploadBytes = (fileToUpload?.size || 0) + (thumbBlob?.size || 0);
 
-      // Valida cota de armazenamento do plano do fotógrafo
-      if (typeof storageLimitBytes === 'number' && storageLimitBytes > 0) {
-        const projected = (Number(storageUsedBytes) || 0) + uploadedBytesSessionRef.current + totalUploadBytes;
-        if (projected > storageLimitBytes) {
+      // Valida cota de armazenamento / créditos conforme o modo de cobrança (Mensal, Créditos ou Híbrido)
+      let willConsumeCredit = false;
+      if (billingMode === 'credits') {
+        const remainingCredits = (Number(creditsBalance) || 0) - consumedCreditsSessionRef.current;
+        if (remainingCredits < 1) {
           updateFileState(item.id, {
             status: 'failed',
-            error: 'Limite de armazenamento do seu plano atingido. Exclua galerias antigas ou faça upgrade.'
+            error: 'Saldo de créditos insuficiente. Adquira um novo pacote de créditos para continuar enviando fotos.'
           });
           return;
+        }
+        consumedCreditsSessionRef.current += 1;
+        willConsumeCredit = true;
+      } else if (typeof storageLimitBytes === 'number' && storageLimitBytes > 0) {
+        const projected = (Number(storageUsedBytes) || 0) + uploadedBytesSessionRef.current + totalUploadBytes;
+        if (projected > storageLimitBytes) {
+          if (billingMode === 'hybrid') {
+            const remainingCredits = (Number(creditsBalance) || 0) - consumedCreditsSessionRef.current;
+            if (remainingCredits >= 1) {
+              consumedCreditsSessionRef.current += 1;
+              willConsumeCredit = true;
+            } else {
+              updateFileState(item.id, {
+                status: 'failed',
+                error: 'Espaço mensal atingido e sem saldo de créditos extras. Exclua galerias antigas ou adicione créditos.'
+              });
+              return;
+            }
+          } else {
+            updateFileState(item.id, {
+              status: 'failed',
+              error: 'Limite de armazenamento do seu plano atingido. Exclua galerias antigas ou faça upgrade.'
+            });
+            return;
+          }
         }
       }
 
@@ -583,7 +612,8 @@ const compressImage = (file, highQuality = false) => {
           hash: item.hash || null,
           forceDuplicate: !!item.forceDuplicate,
           cena: item.categoria || '',
-          destaque: !!item.destaque
+          destaque: !!item.destaque,
+          consumedCredit: willConsumeCredit
         });
       }
 
@@ -591,6 +621,9 @@ const compressImage = (file, highQuality = false) => {
         recordTurmaAssignment(item.id, item.targetClientIds, !!item.isGeneral);
       }
     } catch (err) {
+      if (willConsumeCredit) {
+        consumedCreditsSessionRef.current = Math.max(0, consumedCreditsSessionRef.current - 1);
+      }
       console.error(`[R2 UPLOAD] ❌ Falha no envio de ${item.name}:`, err);
       updateFileState(item.id, {
         status: 'failed',
@@ -601,6 +634,8 @@ const compressImage = (file, highQuality = false) => {
     eventId,
     storageUsedBytes,
     storageLimitBytes,
+    billingMode,
+    creditsBalance,
     allowFaceRecognition,
     updateFileState,
     onUploadSuccess,

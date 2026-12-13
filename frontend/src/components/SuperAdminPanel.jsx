@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, updateDoc, deleteField } from 'firebase/firestore';
+import { collection, doc, onSnapshot, updateDoc, deleteField, increment } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   PLANS,
   PLAN_LIST,
+  BILLING_MODES,
+  BILLING_MODE_LIST,
+  CREDIT_PACKS,
   FEATURE_LABELS,
   MB,
   GB,
@@ -59,6 +62,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
   const [savingUid, setSavingUid] = useState(null);
   const [customStorageGb, setCustomStorageGb] = useState({});
   const [customMaxGalleries, setCustomMaxGalleries] = useState({});
+  const [customCreditsInput, setCustomCreditsInput] = useState({});
   const [toast, setToast] = useState(null);
 
   const showToast = (message, type = 'success') => {
@@ -152,6 +156,9 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     let starterCount = 0;
     let proCount = 0;
     let studioCount = 0;
+    let masterCount = 0;
+    let creditsModeCount = 0;
+    let totalCreditsBalance = 0;
     let estimatedMrr = 0;
     let totalStorageBytes = 0;
 
@@ -161,12 +168,19 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       else activeAccounts += 1;
 
       const effective = getPhotographerPlan(p);
-      if (effective.id === 'studio') studioCount += 1;
-      else if (effective.id === 'pro') proCount += 1;
-      else starterCount += 1;
+      totalCreditsBalance += effective.creditsBalance;
 
-      if (!isSuspended) {
-        estimatedMrr += Number(effective.priceMonthly || 0);
+      if (effective.billingMode === 'credits') {
+        creditsModeCount += 1;
+      } else {
+        if (effective.id === 'master') masterCount += 1;
+        else if (effective.id === 'studio') studioCount += 1;
+        else if (effective.id === 'pro') proCount += 1;
+        else starterCount += 1;
+
+        if (!isSuspended) {
+          estimatedMrr += Number(effective.priceMonthly || 0);
+        }
       }
 
       const statBytes = statsByPhotographer[p.id]?.storageBytes || 0;
@@ -181,6 +195,9 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       starterCount,
       proCount,
       studioCount,
+      masterCount,
+      creditsModeCount,
+      totalCreditsBalance,
       estimatedMrr,
       totalStorageBytes,
       totalGalleries: eventsRaw.length,
@@ -215,6 +232,64 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     } catch (err) {
       console.error('[SUPER ADMIN] Erro ao alterar plano:', err);
       showToast('Permissão negada ou erro ao atualizar plano. Publique as novas firestore.rules!', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleChangeBillingMode = async (photographer, newMode) => {
+    if (!db || !BILLING_MODES[newMode]) return;
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        billing_mode: newMode,
+        updated_at: new Date().toISOString()
+      });
+      showToast(`Modo de "${photographer.studio_name || photographer.email}" alterado para ${BILLING_MODES[newMode].label}.`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao alterar modo de cobrança:', err);
+      showToast('Erro ao alterar modo de cobrança. Publique as novas firestore.rules!', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleAddCredits = async (photographer, amount) => {
+    if (!db || !amount) return;
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        photo_credits_balance: increment(Math.round(amount)),
+        updated_at: new Date().toISOString()
+      });
+      showToast(
+        `${amount > 0 ? '+' : ''}${Math.round(amount).toLocaleString('pt-BR')} créditos aplicados em "${photographer.studio_name || photographer.email}".`
+      );
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao adicionar créditos:', err);
+      showToast('Erro ao atualizar créditos. Publique as novas firestore.rules!', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleSetExactCredits = async (photographer) => {
+    if (!db) return;
+    const raw = Number(customCreditsInput[photographer.id]);
+    if (Number.isNaN(raw) || raw < 0) {
+      showToast('Informe um número válido de créditos (0 ou maior).', 'error');
+      return;
+    }
+    setSavingUid(photographer.id);
+    try {
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        photo_credits_balance: Math.round(raw),
+        updated_at: new Date().toISOString()
+      });
+      showToast(`Saldo de créditos definido para ${Math.round(raw).toLocaleString('pt-BR')} fotos.`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao definir créditos:', err);
+      showToast('Erro ao salvar saldo de créditos.', 'error');
     } finally {
       setSavingUid(null);
     }
@@ -377,7 +452,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
 
         <div className="bg-white border border-stone-200 rounded-2xl p-4 shadow-xs">
           <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">Distribuição de Planos</div>
-          <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <div className="flex items-center gap-1.5 mt-2 flex-wrap">
             <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 text-[11px] font-semibold">
               Starter: {globalKpis.starterCount}
             </span>
@@ -387,9 +462,17 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
             <span className="px-2 py-0.5 rounded-full bg-stone-900 text-white text-[11px] font-semibold">
               Studio: {globalKpis.studioCount}
             </span>
+            {globalKpis.masterCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 text-[11px] font-semibold">
+                Master: {globalKpis.masterCount}
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-semibold">
+              🎟️ Créd.: {globalKpis.creditsModeCount}
+            </span>
           </div>
           <div className="text-[11px] text-stone-400 mt-1.5">
-            {globalKpis.totalGalleries} galerias · {globalKpis.totalClients} clientes
+            {globalKpis.totalGalleries} galerias · {globalKpis.totalCreditsBalance.toLocaleString('pt-BR')} créd. ativos
           </div>
         </div>
 
@@ -534,6 +617,12 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                         <span>
                           <strong className="text-stone-800">{stats.clients}</strong> clientes
                         </span>
+                        <span>
+                          Modo: <strong className="text-amber-800">{BILLING_MODES[effective.billingMode]?.shortLabel || 'Mensal'}</strong>
+                        </span>
+                        <span>
+                          🎟️ <strong className="text-stone-800">{effective.creditsBalance.toLocaleString('pt-BR')}</strong> créd.
+                        </span>
                         <span className="inline-flex items-center gap-2">
                           <span>
                             Storage: <strong className="text-stone-800">{formatBytes(usedBytes)}</strong> /{' '}
@@ -583,6 +672,10 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                             ...prev,
                             [p.id]: effective.maxActiveGalleries
                           }));
+                          setCustomCreditsInput((prev) => ({
+                            ...prev,
+                            [p.id]: effective.creditsBalance
+                          }));
                         }
                       }}
                       className="px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold"
@@ -609,7 +702,86 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
 
                 {/* Expanded Overrides Drawer */}
                 {isExpanded && (
-                  <div className="mt-4 pt-4 border-t border-stone-200 grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div className="mt-4 pt-4 border-t border-stone-200 space-y-4">
+                    {/* Modo de Cobrança + Recarga de Créditos (Selpics 60% / Híbrido) */}
+                    <div className="bg-amber-50/50 rounded-xl p-4 border border-amber-200/80 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-amber-950">
+                            🎟️ Modo Híbrido & Créditos de Fotos (Padrão Selpics)
+                          </h4>
+                          <p className="text-[11px] text-amber-800">
+                            Saldo atual: <strong>{effective.creditsBalance.toLocaleString('pt-BR')} créditos</strong> · Já consumidos: {effective.creditsUsed.toLocaleString('pt-BR')} fotos
+                          </p>
+                        </div>
+
+                        <div className="inline-flex rounded-xl border border-amber-300 p-0.5 bg-white">
+                          {BILLING_MODE_LIST.map((modeOpt) => {
+                            const active = effective.billingMode === modeOpt.id;
+                            return (
+                              <button
+                                key={modeOpt.id}
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => !active && handleChangeBillingMode(p, modeOpt.id)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                                  active
+                                    ? 'bg-amber-600 text-white shadow-xs'
+                                    : 'text-stone-600 hover:text-stone-900'
+                                }`}
+                              >
+                                {modeOpt.shortLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => handleAddCredits(p, 200)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold"
+                        >
+                          +200 (Bônus)
+                        </button>
+                        {CREDIT_PACKS.map((pack) => (
+                          <button
+                            key={pack.id}
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleAddCredits(p, pack.credits)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold"
+                          >
+                            +{pack.credits.toLocaleString('pt-BR')} ({pack.priceLabel})
+                          </button>
+                        ))}
+
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          <input
+                            type="number"
+                            min="0"
+                            value={customCreditsInput[p.id] ?? ''}
+                            onChange={(e) =>
+                              setCustomCreditsInput((prev) => ({ ...prev, [p.id]: e.target.value }))
+                            }
+                            placeholder="Saldo exato"
+                            className="w-28 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleSetExactCredits(p)}
+                            className="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-semibold"
+                          >
+                            Definir Saldo
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                     {/* Custom Quotas */}
                     <div className="bg-stone-50 rounded-xl p-4 border border-stone-200/80">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-stone-700 mb-3">
@@ -705,6 +877,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                           );
                         })}
                       </div>
+                    </div>
                     </div>
                   </div>
                 )}

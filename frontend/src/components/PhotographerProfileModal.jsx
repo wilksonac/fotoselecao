@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   PLAN_LIST,
+  CREDIT_PACKS,
+  BILLING_MODES,
   FEATURE_LABELS,
   getPhotographerPlan,
   formatBytes,
@@ -339,36 +341,55 @@ export default function PhotographerProfileModal({
           </form>
         ) : (
           <div className="p-6 space-y-6 max-h-[72vh] overflow-y-auto">
-            {/* Resumo do Storage */}
-            <div className="p-5 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
-              <div className="flex items-center justify-between">
+            {/* Resumo do Plano / Créditos / Storage */}
+            <div className="p-5 rounded-2xl bg-stone-50 border border-stone-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-xs uppercase tracking-wider text-stone-400 font-semibold">Plano Atual</span>
+                  <span className="text-xs uppercase tracking-wider text-stone-400 font-semibold">
+                    Modo Atual: {BILLING_MODES[effectivePlan.billingMode]?.label || 'Mensal (Nuvem)'}
+                  </span>
                   <h3 className="text-xl font-serif font-semibold text-stone-900">
-                    {effectivePlan.name} — {effectivePlan.priceLabel}
+                    {effectivePlan.billingMode === 'credits'
+                      ? `🎟️ ${effectivePlan.creditsBalance.toLocaleString('pt-BR')} créditos disponíveis`
+                      : `${effectivePlan.name} — ${effectivePlan.priceLabel}`}
                   </h3>
                 </div>
                 <span className="px-3 py-1 rounded-full text-xs font-semibold bg-stone-900 text-white">
-                  {effectivePlan.badge}
+                  {effectivePlan.billingMode === 'credits' ? 'Sem Mensalidade' : effectivePlan.badge}
                 </span>
               </div>
 
-              <div>
-                <div className="flex justify-between text-xs text-stone-600 mb-1">
-                  <span>Armazenamento utilizado (Cloudflare R2)</span>
-                  <span className="font-semibold">
-                    {formatBytes(storageUsedBytes)} / {formatBytes(effectivePlan.storageLimitBytes)} ({usagePercent}%)
-                  </span>
+              {(effectivePlan.billingMode === 'credits' || effectivePlan.billingMode === 'hybrid') && (
+                <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <div className="font-bold text-amber-950">
+                      Saldo de Créditos: {effectivePlan.creditsBalance.toLocaleString('pt-BR')} fotos
+                    </div>
+                    <div className="text-[11px] text-amber-800">
+                      1 foto enviada = 1 crédito · Créditos não expiram ({effectivePlan.creditsUsed.toLocaleString('pt-BR')} já utilizados)
+                    </div>
+                  </div>
                 </div>
-                <div className="w-full h-2.5 bg-stone-200 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      usagePercent >= 90 ? 'bg-red-500' : usagePercent >= 70 ? 'bg-amber-500' : 'bg-emerald-600'
-                    }`}
-                    style={{ width: `${usagePercent}%` }}
-                  />
+              )}
+
+              {effectivePlan.billingMode !== 'credits' && (
+                <div>
+                  <div className="flex justify-between text-xs text-stone-600 mb-1">
+                    <span>Armazenamento mensal utilizado (Cloudflare R2)</span>
+                    <span className="font-semibold">
+                      {formatBytes(storageUsedBytes)} / {formatBytes(effectivePlan.storageLimitBytes)} ({usagePercent}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-stone-200 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        usagePercent >= 90 ? 'bg-red-500' : usagePercent >= 70 ? 'bg-amber-500' : 'bg-emerald-600'
+                      }`}
+                      style={{ width: `${usagePercent}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Recursos do Plano */}
@@ -398,28 +419,66 @@ export default function PhotographerProfileModal({
               </div>
             </div>
 
-            {/* Comparativo rápido */}
-            <div className="grid sm:grid-cols-3 gap-3">
-              {PLAN_LIST.map((p) => (
-                <div
-                  key={p.id}
-                  className={`p-3.5 rounded-2xl border text-xs ${
-                    p.id === effectivePlan.id
-                      ? 'border-stone-900 bg-stone-900 text-white'
-                      : 'border-stone-200 bg-white text-stone-700'
-                  }`}
-                >
-                  <div className="font-semibold text-sm">{p.name}</div>
-                  <div className={`text-[11px] mb-2 ${p.id === effectivePlan.id ? 'text-amber-300' : 'text-stone-500'}`}>
-                    {p.priceLabel} · {p.storageLabel}
+            {/* Planos Mensais (Nuvem por GB) */}
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2.5">
+                Planos Mensais (Espaço na Nuvem)
+              </h4>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {PLAN_LIST.map((p) => {
+                  const isCurrent = effectivePlan.billingMode !== 'credits' && p.id === effectivePlan.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`p-3.5 rounded-2xl border text-xs ${
+                        isCurrent
+                          ? 'border-stone-900 bg-stone-900 text-white'
+                          : 'border-stone-200 bg-white text-stone-700'
+                      }`}
+                    >
+                      <div className="font-semibold text-sm">{p.name}</div>
+                      <div className={`text-[11px] font-bold mt-0.5 ${isCurrent ? 'text-amber-300' : 'text-stone-900'}`}>
+                        {p.priceLabel}
+                      </div>
+                      <div className={`text-[11px] mb-2 ${isCurrent ? 'text-stone-300' : 'text-stone-500'}`}>
+                        {p.storageLabel} ativos
+                      </div>
+                      {isCurrent ? (
+                        <span className="text-[11px] font-semibold text-emerald-400">Seu plano atual</span>
+                      ) : (
+                        <span className="text-[10px] text-stone-400">Solicite upgrade com o suporte</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Pacotes de Créditos Avulsos (Sem Mensalidade) */}
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                Pacotes de Créditos de Fotos (Sem Mensalidade · Não Expiram)
+              </h4>
+              <p className="text-[11px] text-stone-500 mb-2.5">
+                Cada foto enviada consome 1 crédito definitivo (ideal para uso avulso ou combinado com seu plano mensal).
+              </p>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {CREDIT_PACKS.map((pack) => (
+                  <div
+                    key={pack.id}
+                    className="p-3.5 rounded-2xl border border-amber-200/80 bg-amber-50/40 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-stone-900">{pack.credits.toLocaleString('pt-BR')} fotos</span>
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                        {pack.badge}
+                      </span>
+                    </div>
+                    <div className="text-base font-bold text-stone-900 mt-1">{pack.priceLabel}</div>
+                    <div className="text-[10px] text-stone-500">{pack.unitCostLabel} · pagamento único</div>
                   </div>
-                  {p.id === effectivePlan.id ? (
-                    <span className="text-[11px] font-semibold text-emerald-400">Seu plano atual</span>
-                  ) : (
-                    <span className="text-[11px] text-stone-400">Solicite upgrade com o suporte</span>
-                  )}
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
         )}
