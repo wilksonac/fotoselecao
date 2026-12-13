@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { addDoc, collection, doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import {
@@ -81,6 +81,8 @@ export default function PhotographerProfileModal({
       .catch(() => setAutoPixEnabled(false));
   }, [activeSubTab]);
 
+  const checkoutBoxRef = useRef(null);
+
   const startCheckout = async (item) => {
     setCheckoutItem(item);
     setPaymentSubmitted(false);
@@ -88,6 +90,11 @@ export default function PhotographerProfileModal({
     setAutoPixData(null);
     setAutoPixError('');
     setAutoPixApproved(false);
+
+    // Rola automaticamente até a caixa de checkout PIX para o fotógrafo ver na hora
+    setTimeout(() => {
+      checkoutBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
 
     if (!autoPixEnabled) return;
 
@@ -619,7 +626,7 @@ export default function PhotographerProfileModal({
 
             {/* Checkout PIX Inline (quando o fotógrafo seleciona um plano ou pacote) */}
             {checkoutItem && (
-              <div className="p-5 rounded-2xl bg-emerald-50/70 border-2 border-emerald-300 space-y-4">
+              <div ref={checkoutBoxRef} className="p-5 rounded-2xl bg-emerald-50/70 border-2 border-emerald-300 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
