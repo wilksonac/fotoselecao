@@ -580,6 +580,38 @@ export default function PhotoVirtualGrid({
   const [activeLightboxIndex, setActiveLightboxIndex] = useState(null);
   const lightboxTouchRef = useRef({ startX: 0, startY: 0, isSwiping: false });
   const [lightboxSwipeX, setLightboxSwipeX] = useState(0);
+  const [lightboxFullLoadedId, setLightboxFullLoadedId] = useState(null);
+  const preloadedImagesRef = useRef(new Map());
+
+  // Pré-carrega e decodifica em memória as próximas 3 e anteriores 2 fotos em alta resolução
+  // para que a troca no Lightbox (clique, seta ou swipe) seja instantânea (0ms)
+  useEffect(() => {
+    if (activeLightboxIndex === null || !visiblePhotos.length) return;
+    const offsets = [1, 2, 3, -1, -2];
+    const cache = preloadedImagesRef.current;
+
+    offsets.forEach((offset) => {
+      const idx = activeLightboxIndex + offset;
+      if (idx < 0 || idx >= visiblePhotos.length) return;
+      const target = visiblePhotos[idx];
+      const url = target?.url_storage;
+      if (!url || cache.has(url)) return;
+
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {});
+      }
+      cache.set(url, img);
+
+      // Limita cache em memória a 30 imagens para não pesar no celular
+      if (cache.size > 30) {
+        const firstKey = cache.keys().next().value;
+        if (firstKey) cache.delete(firstKey);
+      }
+    });
+  }, [activeLightboxIndex, visiblePhotos]);
 
   const handleLightboxTouchStart = (e) => {
     if (!e.touches || e.touches.length !== 1) return;
@@ -595,8 +627,8 @@ export default function PhotoVirtualGrid({
     if (!lightboxTouchRef.current.isSwiping || !e.touches || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - lightboxTouchRef.current.startX;
     const dy = e.touches[0].clientY - lightboxTouchRef.current.startY;
-    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
-      setLightboxSwipeX(Math.max(-140, Math.min(140, dx)));
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) {
+      setLightboxSwipeX(Math.max(-160, Math.min(160, dx)));
     }
   };
 
@@ -609,7 +641,7 @@ export default function PhotoVirtualGrid({
     lightboxTouchRef.current.isSwiping = false;
     setLightboxSwipeX(0);
 
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+    if (Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy)) {
       if (dx < 0) {
         setActiveLightboxIndex((prev) => (prev !== null && prev < visiblePhotos.length - 1 ? prev + 1 : prev));
       } else {
@@ -2249,7 +2281,9 @@ export default function PhotoVirtualGrid({
 
             {/* Image Wrapper */}
             <div 
-              className="relative max-w-full max-h-full flex items-center justify-center select-none overflow-hidden bg-stone-900 rounded-lg shadow-2xl border border-white/5 transition-transform duration-150"
+              className={`relative max-w-full max-h-full flex items-center justify-center select-none overflow-hidden bg-stone-900 rounded-lg shadow-2xl border border-white/5 ${
+                lightboxSwipeX === 0 ? 'transition-transform duration-150' : ''
+              }`}
               style={{
                 WebkitTouchCallout: 'none',
                 transform: lightboxSwipeX ? `translateX(${lightboxSwipeX}px)` : undefined
@@ -2261,11 +2295,26 @@ export default function PhotoVirtualGrid({
                 }
               }}
             >
+              {/* Preview instantâneo com a miniatura já em cache enquanto a versão completa carrega (evita tela preta em 4G) */}
+              {activeLightboxPhoto.url_thumb && lightboxFullLoadedId !== activeLightboxPhoto.id && (
+                <img
+                  src={activeLightboxPhoto.url_thumb}
+                  alt=""
+                  aria-hidden="true"
+                  draggable="false"
+                  className="absolute inset-0 w-full h-full object-contain blur-[2px] scale-[1.01] pointer-events-none select-none protected-photo"
+                />
+              )}
+
               <img
+                key={activeLightboxPhoto.id}
                 src={activeLightboxPhoto.url_storage}
                 alt={activeLightboxPhoto.name}
                 draggable="false"
-                className="max-w-full max-h-[calc(100dvh-215px)] sm:max-h-[calc(100dvh-200px)] w-auto h-auto object-contain pointer-events-none select-none protected-photo"
+                decoding="async"
+                fetchPriority="high"
+                onLoad={() => setLightboxFullLoadedId(activeLightboxPhoto.id)}
+                className="relative max-w-full max-h-[calc(100dvh-215px)] sm:max-h-[calc(100dvh-200px)] w-auto h-auto object-contain pointer-events-none select-none protected-photo"
               />
 
               {/* Película invisível de proteção contra toque longo no celular */}
