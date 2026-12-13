@@ -6,9 +6,9 @@
  */
 import { verifyFirebaseAdmin, isAllowedOrigin, escapeHtml } from "./_verifyAdmin.js";
 
-const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || "wilksonfotografias@gmail.com";
-const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || "WILKSON FOTOGRAFIAS";
-const SITE_URL = "https://wilksonfotografias.com.br";
+const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || "contato@fotoselecao.com.br";
+const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || "FOTOSELECAO";
+const SITE_URL = process.env.SITE_URL || "https://fotoselecao-zeta.vercel.app";
 
 function isValidEmail(email) {
   return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()) && email.length <= 200;
@@ -28,10 +28,11 @@ async function sendViaBrevo(apiKey, payload) {
   return { ok: brevoRes.ok, status: brevoRes.status, data };
 }
 
-function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitle, selectedCount, totalCount }) {
+function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitle, selectedCount, totalCount, studioName }) {
   const safeName = escapeHtml(String(clientName || "Cliente").slice(0, 120));
   const safeEmail = escapeHtml(String(clientEmail || "").slice(0, 160));
   const safeGallery = escapeHtml(String(galleryTitle || "Galeria").slice(0, 160));
+  const safeStudio = escapeHtml(String(studioName || BREVO_SENDER_NAME || "FOTOSELECAO").slice(0, 120));
   const safeSelected = Math.max(0, Math.min(100000, parseInt(selectedCount, 10) || 0));
   const safeTotal = Math.max(0, Math.min(100000, parseInt(totalCount, 10) || 0));
   const year = new Date().getFullYear();
@@ -40,10 +41,10 @@ function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitl
   const adminHtmlContent = `
     <div style="font-family: 'Georgia', serif; max-width: 600px; margin: 0 auto; padding: 40px 30px; border: 1px solid #e7e5e4; border-radius: 8px; color: #1c1917; background-color: #fafaf9;">
       <div style="text-align: center; margin-bottom: 30px;">
-        <h1 style="font-weight: 300; letter-spacing: 0.15em; margin: 0; font-size: 24px; color: #1c1917;">WILKSON FOTOGRAFIAS</h1>
+        <h1 style="font-weight: 300; letter-spacing: 0.15em; margin: 0; font-size: 24px; color: #1c1917;">${safeStudio.toUpperCase()}</h1>
         <p style="font-size: 9px; text-transform: uppercase; letter-spacing: 0.25em; color: #78716c; margin-top: 5px; font-family: sans-serif;">Aviso Administrativo</p>
       </div>
-      <p style="font-size: 15px; line-height: 1.6; color: #44403c;">Olá, Wilkson,</p>
+      <p style="font-size: 15px; line-height: 1.6; color: #44403c;">Olá,</p>
       <p style="font-size: 15px; line-height: 1.6; color: #44403c;">O cliente <strong>${safeName}</strong> (${safeEmail}) acabou de finalizar a seleção de fotos da galeria <strong>${safeGallery}</strong>.</p>
       <div style="background-color: #ffffff; border: 1px solid #e7e5e4; padding: 25px; margin: 30px 0; border-radius: 6px;">
         <h4 style="margin: 0 0 15px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: #78716c; font-family: sans-serif; border-bottom: 1px solid #f5f5f4; padding-bottom: 8px;">Resumo da Seleção</h4>
@@ -56,15 +57,15 @@ function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitl
       </div>
       <p style="font-size: 15px; line-height: 1.6; color: #44403c;">Você já pode acessar o seu <a href="${SITE_URL}" style="color: #1c1917; font-weight: bold; text-decoration: underline;">Painel de Controle</a> para exportar a lista de arquivos para o Lightroom ou Windows.</p>
       <hr style="border: 0; border-top: 1px solid #e7e5e4; margin: 30px 0;" />
-      <p style="font-size: 10px; color: #a8a29e; text-align: center; margin: 0; font-family: sans-serif;">Wilkson Fotografias &copy; ${year} &bull; Todos os direitos reservados.</p>
+      <p style="font-size: 10px; color: #a8a29e; text-align: center; margin: 0; font-family: sans-serif;">${safeStudio} &copy; ${year} &bull; Todos os direitos reservados.</p>
     </div>
   `;
 
-  const clientSubject = "Sua seleção de fotos foi finalizada! - Wilkson Fotografias";
+  const clientSubject = `Sua seleção de fotos foi finalizada! - ${String(studioName || BREVO_SENDER_NAME || "FOTOSELECAO").slice(0, 60)}`;
   const clientHtmlContent = `
     <div style="font-family: 'Georgia', serif; max-width: 600px; margin: 0 auto; padding: 40px 30px; border: 1px solid #e7e5e4; border-radius: 8px; color: #1c1917; background-color: #fafaf9;">
       <div style="text-align: center; margin-bottom: 30px;">
-        <h1 style="font-weight: 300; letter-spacing: 0.15em; margin: 0; font-size: 24px; color: #1c1917;">WILKSON FOTOGRAFIAS</h1>
+        <h1 style="font-weight: 300; letter-spacing: 0.15em; margin: 0; font-size: 24px; color: #1c1917;">${safeStudio.toUpperCase()}</h1>
         <p style="font-size: 9px; text-transform: uppercase; letter-spacing: 0.25em; color: #78716c; margin-top: 5px; font-family: sans-serif;">Confirmação de Seleção</p>
       </div>
       <p style="font-size: 15px; line-height: 1.6; color: #44403c;">Olá, <strong>${safeName}</strong>,</p>
@@ -77,9 +78,9 @@ function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitl
       <p style="font-size: 15px; line-height: 1.6; color: #44403c;">A partir de agora a sua seleção está fechada para que possamos dar início ao tratamento das imagens em alta resolução. Notificaremos você assim que o material final estiver disponível para entrega.</p>
       <p style="font-size: 15px; line-height: 1.6; color: #44403c;">Agradecemos a preferência e confiança!</p>
       <p style="font-size: 15px; line-height: 1.6; color: #44403c; margin-top: 30px;">Um abraço,</p>
-      <p style="font-size: 16px; font-weight: bold; color: #1c1917; margin: 0;">Wilkson Albuquerque Carvalho</p>
+      <p style="font-size: 16px; font-weight: bold; color: #1c1917; margin: 0;">${safeStudio}</p>
       <hr style="border: 0; border-top: 1px solid #e7e5e4; margin: 30px 0;" />
-      <p style="font-size: 10px; color: #a8a29e; text-align: center; margin: 0; font-family: sans-serif;">Wilkson Fotografias &copy; ${year} &bull; Todos os direitos reservados.</p>
+      <p style="font-size: 10px; color: #a8a29e; text-align: center; margin: 0; font-family: sans-serif;">${safeStudio} &copy; ${year} &bull; Todos os direitos reservados.</p>
     </div>
   `;
 

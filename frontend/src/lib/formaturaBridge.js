@@ -15,26 +15,14 @@ import {
 
 const FORMATURA_APP_NAME = "formaturaProBridge";
 
-// Configuração pública do projeto Firebase do Formatura Pro (controle-formatura-infantil)
+// Configuração da ponte opcional Formatura Pro (definir via variáveis VITE_FORMATURA_FIREBASE_* na Vercel)
 const formaturaFirebaseConfig = {
-  apiKey:
-    import.meta.env.VITE_FORMATURA_FIREBASE_API_KEY ||
-    "AIzaSyDzWW8BYAL8xgDb5zys_9kgofXCb9z_agY",
-  authDomain:
-    import.meta.env.VITE_FORMATURA_FIREBASE_AUTH_DOMAIN ||
-    "controle-formatura-infantil.firebaseapp.com",
-  projectId:
-    import.meta.env.VITE_FORMATURA_FIREBASE_PROJECT_ID ||
-    "controle-formatura-infantil",
-  storageBucket:
-    import.meta.env.VITE_FORMATURA_FIREBASE_STORAGE_BUCKET ||
-    "controle-formatura-infantil.firebasestorage.app",
-  messagingSenderId:
-    import.meta.env.VITE_FORMATURA_FIREBASE_MESSAGING_SENDER_ID ||
-    "276251813353",
-  appId:
-    import.meta.env.VITE_FORMATURA_FIREBASE_APP_ID ||
-    "1:276251813353:web:7a93b3975d0739bdaa5778"
+  apiKey: import.meta.env.VITE_FORMATURA_FIREBASE_API_KEY || "",
+  authDomain: import.meta.env.VITE_FORMATURA_FIREBASE_AUTH_DOMAIN || "",
+  projectId: import.meta.env.VITE_FORMATURA_FIREBASE_PROJECT_ID || "",
+  storageBucket: import.meta.env.VITE_FORMATURA_FIREBASE_STORAGE_BUCKET || "",
+  messagingSenderId: import.meta.env.VITE_FORMATURA_FIREBASE_MESSAGING_SENDER_ID || "",
+  appId: import.meta.env.VITE_FORMATURA_FIREBASE_APP_ID || ""
 };
 
 let formaturaApp = null;
@@ -42,6 +30,9 @@ let formaturaAuth = null;
 let formaturaDb = null;
 
 function ensureFormaturaFirebase() {
+  if (!formaturaFirebaseConfig.apiKey || !formaturaFirebaseConfig.projectId) {
+    throw new Error("Integração Formatura Pro não configurada (defina VITE_FORMATURA_FIREBASE_* nas variáveis de ambiente).");
+  }
   if (formaturaApp && formaturaAuth && formaturaDb) {
     return { app: formaturaApp, auth: formaturaAuth, db: formaturaDb };
   }
