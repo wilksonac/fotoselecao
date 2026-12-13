@@ -9,12 +9,29 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == photographerId;
     }
 
+    function isSuperAdmin() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() in ['wilkson@gmail.com'];
+    }
+
     // Perfil de cada fotógrafo (marca, logo, plano, cota de storage, contatos)
     // Leitura pública permitida para que a galeria do cliente exiba logo/nome/WhatsApp do fotógrafo.
-    // Escrita estritamente restrita ao próprio fotógrafo autenticado.
+    // Escrita restrita ao próprio fotógrafo (sem poder alterar seu próprio plano/status) ou ao Super Admin.
     match /photographers/{uid} {
       allow read: if true;
-      allow create, update: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && (!('plan' in request.resource.data) || request.resource.data.plan == 'starter' || isSuperAdmin());
+      allow update: if isSuperAdmin()
+        || (
+          isOwner(uid)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'plan',
+            'storage_limit_bytes',
+            'plan_overrides',
+            'account_status'
+          ])
+        );
       allow delete: if false;
     }
 

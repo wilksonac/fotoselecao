@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const SuperAdminPanel = lazy(() => import('./components/SuperAdminPanel'));
 const UploadQueue = lazy(() => import('./components/UploadQueue'));
 const PhotoVirtualGrid = lazy(() => import('./components/PhotoVirtualGrid'));
 import PhotographerAuthPortal from './components/PhotographerAuthPortal';
@@ -8,7 +9,8 @@ import {
   getPhotographerPlan,
   createDefaultPhotographerProfile,
   formatBytes,
-  getStorageUsagePercent
+  getStorageUsagePercent,
+  isSuperAdminEmail
 } from './lib/plans';
 import { uploadBlobToR2, deleteKeysFromR2, extractR2KeyFromUrl } from './lib/r2Storage';
 import { sendClientCredentialsEmail, sendSelectionFinalizedEmails } from './lib/brevo';
@@ -4693,6 +4695,20 @@ export default function App() {
             </span>
           </button>
 
+          {isSuperAdminEmail(currentUser?.email) && (
+            <button
+              type="button"
+              onClick={() => setActiveTab(activeTab === 'superadmin' ? 'admin' : 'superadmin')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                activeTab === 'superadmin'
+                  ? 'bg-stone-900 text-white'
+                  : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300'
+              }`}
+            >
+              {activeTab === 'superadmin' ? '← Meu Painel' : '👑 Super Admin'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
@@ -4712,7 +4728,35 @@ export default function App() {
       </header>
 
       <main className="flex-grow flex flex-col w-full">
-        {activeTab === 'uploader' && activeEvent ? (
+        {!isSuperAdminEmail(currentUser?.email) && photographerProfile?.account_status === 'suspended' ? (
+          <div className="w-full max-w-lg mx-auto my-16 px-4">
+            <div className="bg-white border border-red-200 rounded-2xl p-8 text-center shadow-sm">
+              <div className="text-3xl mb-3">⛔</div>
+              <h2 className="font-serif text-2xl text-stone-900 font-semibold">Conta Temporariamente Suspensa</h2>
+              <p className="text-sm text-stone-600 mt-2">
+                O acesso ao seu painel foi pausado pela administração da plataforma. Entre em contato com o suporte para reativar sua conta.
+              </p>
+              <button
+                type="button"
+                onClick={handleAdminLogout}
+                className="mt-6 px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold"
+              >
+                Sair da conta
+              </button>
+            </div>
+          </div>
+        ) : isSuperAdminEmail(currentUser?.email) && activeTab === 'superadmin' ? (
+          <Suspense
+            fallback={
+              <div className="w-full max-w-5xl mx-auto py-24 flex flex-col items-center justify-center text-stone-500 gap-3">
+                <div className="w-7 h-7 border-2 border-stone-300 border-t-stone-800 rounded-full animate-spin" />
+                <span className="text-[11px] uppercase tracking-widest font-semibold">Carregando Super Admin...</span>
+              </div>
+            }
+          >
+            <SuperAdminPanel currentUser={currentUser} onBack={() => setActiveTab('admin')} />
+          </Suspense>
+        ) : activeTab === 'uploader' && activeEvent ? (
           <div className="w-full flex flex-col items-center justify-center py-6 px-4 animate-scale-in">
             <div className="w-full max-w-2xl bg-white border border-stone-200 border-b-0 rounded-t-xl px-6 py-4 flex items-center justify-between">
               <div>

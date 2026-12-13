@@ -7,6 +7,22 @@
 export const MB = 1024 * 1024;
 export const GB = 1024 * 1024 * 1024;
 
+export const DEFAULT_SUPER_ADMIN_EMAILS = ['wilkson@gmail.com'];
+
+export function getSuperAdminEmails() {
+  const fromEnv = String(import.meta.env?.VITE_SUPER_ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return Array.from(new Set([...DEFAULT_SUPER_ADMIN_EMAILS, ...fromEnv]));
+}
+
+export function isSuperAdminEmail(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return getSuperAdminEmails().includes(normalized);
+}
+
 export const PLANS = {
   starter: {
     id: 'starter',
