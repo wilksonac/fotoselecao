@@ -4768,12 +4768,9 @@ export default function App() {
               }
               reconhecimentoFacialAtivo={
                 Boolean(
-                  galleryPlan.features.faceRecognition &&
-                  (
-                    matchedEvent.reconhecimento_facial_ativo ||
-                    (matchedEvent.rostos_indexados_count || 0) > 0 ||
-                    (isPrivateTurmaMode && generalTurmaIds.length > 0)
-                  )
+                  matchedEvent.reconhecimento_facial_ativo ||
+                  (matchedEvent.rostos_indexados_count || 0) > 0 ||
+                  (galleryPlan.features.faceRecognition && isPrivateTurmaMode && generalTurmaIds.length > 0)
                 )
               }
               isTurmaMode={isPrivateTurmaMode}
