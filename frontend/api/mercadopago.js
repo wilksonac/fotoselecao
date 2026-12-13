@@ -3,6 +3,23 @@
  * O token MERCADO_PAGO_ACCESS_TOKEN fica exclusivamente nas variáveis privadas do servidor (Vercel).
  */
 import { verifyFirebaseAdmin, isAllowedOrigin } from "./_verifyAdmin.js";
+import { fsGetDoc, isFirestoreAdminConfigured } from "./_firestoreAdmin.js";
+
+async function resolvePhotographerMpToken(photographerId) {
+  const cleanUid = String(photographerId || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!cleanUid || !isFirestoreAdminConfigured()) return "";
+  try {
+    const privDoc = await fsGetDoc(`photographers/${cleanUid}/private/integrations`);
+    const privToken = String(privDoc?.mercado_pago_token || "").trim();
+    if (privToken) return privToken;
+    // Fallback transitório caso um fotógrafo legado ainda não tenha logado para auto-migrar
+    const pubDoc = await fsGetDoc(`photographers/${cleanUid}`);
+    return String(pubDoc?.mercado_pago_token || "").trim();
+  } catch (err) {
+    console.warn("[API/MERCADOPAGO] Erro ao ler token privado do fotógrafo:", err?.message);
+    return "";
+  }
+}
 
 function pickPublicPaymentStatus(data) {
   return {
@@ -51,18 +68,34 @@ export default async function handler(req, res) {
     }
   }
 
+  const parsedBody =
+    req.method === "POST"
+      ? (typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {}))
+      : {};
+  const targetPhotographerId = String(
+    (isSearchApproved ? adminCheck.uid : null) ||
+    parsedBody.photographerId ||
+    req.query?.photographerId ||
+    (adminCheck.ok ? adminCheck.uid : "") ||
+    ""
+  ).trim();
+
+  const privateToken = targetPhotographerId
+    ? await resolvePhotographerMpToken(targetPhotographerId)
+    : "";
+
+  const headerToken = (adminCheck.ok || isAllowedOrigin(req)) ? String(req.headers["x-mp-token"] || "").trim() : "";
   const envToken = (
     process.env.MERCADO_PAGO_ACCESS_TOKEN ||
     process.env.VITE_MERCADO_PAGO_ACCESS_TOKEN ||
     ""
   ).trim();
-  const headerToken = (adminCheck.ok || isAllowedOrigin(req)) ? String(req.headers["x-mp-token"] || "").trim() : "";
-  const accessToken = envToken || headerToken;
+  const accessToken = privateToken || headerToken || envToken;
 
   if (!accessToken) {
     return res.status(500).json({
       message:
-        "Token de Acesso do Mercado Pago (MERCADO_PAGO_ACCESS_TOKEN) não configurado nas variáveis de ambiente do servidor (Vercel)."
+        "Token do Mercado Pago do fotógrafo não encontrado no servidor. Verifique FIREBASE_SERVICE_ACCOUNT_JSON na Vercel e o token salvo no painel do fotógrafo."
     });
   }
 

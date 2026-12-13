@@ -64,6 +64,11 @@ service cloud.firestore {
           ])
         );
       allow delete: if false;
+
+      // Segredos privados do fotógrafo (ex: token Mercado Pago) — NUNCA legíveis publicamente!
+      match /private/{docId} {
+        allow read, write: if isOwner(uid) || isSuperAdmin();
+      }
     }
 
     // Clientes isolados por photographer_id

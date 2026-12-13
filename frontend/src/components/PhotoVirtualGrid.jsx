@@ -365,6 +365,8 @@ export default function PhotoVirtualGrid({
   clienteObj = null,
   eventoObj = null,
   mercadoPagoToken = '',
+  photographerId = '',
+  hasOnlinePix = false,
   photographerWhatsapp = '',
   reconhecimentoFacialAtivo = false,
   isTurmaMode = false,
@@ -1340,7 +1342,7 @@ export default function PhotoVirtualGrid({
     : 0;
   const hasUnpaidAlbumExtras = albumExtrasCount > 0 && effectiveAlbumExtraPrice > 0 && !isAlbumPaid;
   const isDownloadBlocked = hasUnpaidExtras;
-  const hasPixConfigured = Boolean(String(mercadoPagoToken || '').trim());
+  const hasPixConfigured = Boolean(hasOnlinePix || String(mercadoPagoToken || '').trim());
   // Download liberado quando o fotógrafo permitiu OU quando o cliente já pagou os extras via PIX (e não há novas extras pendentes)
   const canDownload = (permitirDownload || isPaid || paidLocally) && selectedCount > 0;
 
@@ -2068,6 +2070,8 @@ export default function PhotoVirtualGrid({
         selectedCount={selectedCount}
         valorFotoExtra={valorFotoExtra}
         mercadoPagoToken={mercadoPagoToken}
+        photographerId={photographerId || eventoObj?.photographer_id || ''}
+        hasOnlinePix={hasPixConfigured}
         photographerWhatsapp={photographerWhatsapp}
       />
 
@@ -2140,6 +2144,8 @@ export default function PhotoVirtualGrid({
         selectedCount={albumCount}
         valorFotoExtra={effectiveAlbumExtraPrice}
         mercadoPagoToken={mercadoPagoToken}
+        photographerId={photographerId || eventoObj?.photographer_id || ''}
+        hasOnlinePix={hasPixConfigured}
         photographerWhatsapp={photographerWhatsapp}
         paymentContext="album"
       />

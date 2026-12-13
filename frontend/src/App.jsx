@@ -294,17 +294,42 @@ export default function App() {
     }
 
     const profileRef = doc(db, "photographers", currentUser.uid);
+    const privateIntRef = doc(db, "photographers", currentUser.uid, "private", "integrations");
+    let latestPrivateToken = '';
+
+    const unsubPrivate = onSnapshot(privateIntRef, (privSnap) => {
+      latestPrivateToken = privSnap.exists() ? String(privSnap.data()?.mercado_pago_token || '').trim() : '';
+      setContato((prev) => ({
+        ...prev,
+        mercado_pago_token: latestPrivateToken,
+        mercado_pago_configured: Boolean(latestPrivateToken)
+      }));
+    }, (err) => {
+      console.warn("[FIREBASE] Erro ao ler integrações privadas do fotógrafo:", err);
+    });
+
     const unsubscribe = onSnapshot(profileRef, (docSnap) => {
       if (docSnap.exists()) {
         const data = { id: docSnap.id, ...docSnap.data() };
         setPhotographerProfile(data);
+
+        // Auto-migração de segurança: se o token ainda estava no doc público, move para subcoleção privada e apaga do público
+        const legacyPublicToken = String(data.mercado_pago_token || '').trim();
+        if (legacyPublicToken) {
+          setDoc(privateIntRef, { mercado_pago_token: legacyPublicToken, updated_at: new Date().toISOString() }, { merge: true })
+            .then(() => updateDoc(profileRef, { mercado_pago_token: deleteField(), mercado_pago_configured: true }))
+            .catch((err) => console.warn("[SEGURANÇA] Falha ao migrar token MP para subcoleção privada:", err));
+        }
+
+        const effectiveMpToken = latestPrivateToken || legacyPublicToken;
         setContato({
           telefone: data.telefone || '',
           whatsapp: data.whatsapp || '',
           instagram: data.instagram || '',
           email: data.email || currentUser.email || '',
           endereco: data.endereco || '',
-          mercado_pago_token: data.mercado_pago_token || '',
+          mercado_pago_token: effectiveMpToken,
+          mercado_pago_configured: Boolean(effectiveMpToken || data.mercado_pago_configured),
           mercado_pago_ativo: data.mercado_pago_ativo !== false
         });
         if (typeof data.template_mensagem === 'string' && data.template_mensagem.trim()) {
@@ -331,7 +356,10 @@ export default function App() {
       console.error("[FIREBASE] Erro ao sincronizar perfil do fotógrafo:", error);
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      unsubPrivate();
+    };
   }, [db, currentUser?.uid]);
 
   // Carrega a identidade visual (marca/contatos) do fotógrafo dono da galeria mágica aberta pelo cliente
@@ -3720,25 +3748,43 @@ export default function App() {
     );
   };
 
-  // Callback para salvar dados de Contato e Mercado Pago no perfil do fotógrafo
+  // Callback para salvar dados de Contato e Mercado Pago (token salvo exclusivamente na subcoleção privada!)
   const handleSaveContato = async (contatoData) => {
-    setContato(contatoData);
-    try {
-      if (contatoData.mercado_pago_token) {
-        localStorage.setItem('mercado_pago_token', contatoData.mercado_pago_token.trim());
-      }
-      localStorage.setItem('mercado_pago_ativo', JSON.stringify(contatoData.mercado_pago_ativo !== false));
-    } catch (e) {}
+    const cleanToken = String(contatoData?.mercado_pago_token || '').trim();
+    const publicContato = {
+      telefone: contatoData?.telefone || '',
+      whatsapp: contatoData?.whatsapp || '',
+      instagram: contatoData?.instagram || '',
+      email: contatoData?.email || '',
+      endereco: contatoData?.endereco || '',
+      mercado_pago_configured: Boolean(cleanToken),
+      mercado_pago_ativo: contatoData?.mercado_pago_ativo !== false,
+      mercado_pago_token: deleteField(),
+      updated_at: new Date().toISOString()
+    };
+
+    setContato({
+      ...contatoData,
+      mercado_pago_token: cleanToken,
+      mercado_pago_configured: Boolean(cleanToken)
+    });
 
     if (db && currentUser?.uid) {
       try {
-        await setDoc(
-          doc(db, "photographers", currentUser.uid),
-          { ...contatoData, updated_at: new Date().toISOString() },
-          { merge: true }
-        );
+        await Promise.all([
+          setDoc(
+            doc(db, "photographers", currentUser.uid, "private", "integrations"),
+            { mercado_pago_token: cleanToken, updated_at: new Date().toISOString() },
+            { merge: true }
+          ),
+          setDoc(
+            doc(db, "photographers", currentUser.uid),
+            publicContato,
+            { merge: true }
+          )
+        ]);
       } catch (err) {
-        console.error("[FIREBASE] Erro ao salvar contato do fotógrafo:", err);
+        console.error("[FIREBASE] Erro ao salvar contato/integrações do fotógrafo:", err);
       }
     }
   };
@@ -4579,12 +4625,15 @@ export default function App() {
               }}
               clienteObj={currentClient}
               eventoObj={matchedEvent}
-              mercadoPagoToken={
+              photographerId={matchedEvent.photographer_id || ''}
+              hasOnlinePix={Boolean(
                 galleryPlan.features.onlinePayment &&
-                (magicPhotographerProfile ? magicPhotographerProfile.mercado_pago_ativo !== false : contato?.mercado_pago_ativo !== false)
-                  ? String(magicPhotographerProfile?.mercado_pago_token || contato?.mercado_pago_token || '').trim()
-                  : ''
-              }
+                (magicPhotographerProfile
+                  ? (magicPhotographerProfile.mercado_pago_configured || magicPhotographerProfile.mercado_pago_token) &&
+                    magicPhotographerProfile.mercado_pago_ativo !== false
+                  : (contato?.mercado_pago_configured || contato?.mercado_pago_token) &&
+                    contato?.mercado_pago_ativo !== false)
+              )}
               photographerWhatsapp={
                 magicPhotographerProfile?.whatsapp ||
                 magicPhotographerProfile?.telefone ||

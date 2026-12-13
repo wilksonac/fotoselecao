@@ -393,7 +393,7 @@ export function createDefaultPhotographerProfile({
     photo_credits_used: 0,
     storage_used_bytes: 0,
     storage_limit_bytes: PLANS[resolvedPlan].storageLimitBytes,
-    mercado_pago_token: '',
+    mercado_pago_configured: false,
     mercado_pago_ativo: false,
     template_mensagem:
       'Oi, {nome}. Tudo bem?\n\nA galeria {titulo} já está disponível.\nO prazo para a seleção das fotos é dia {prazo}.\n\n{observacoes}Para acessar a galeria use os dados abaixo:\n\nLink de acesso: {link}\nE-mail: {email}\nSenha: {senha}\n\nQualquer dúvida estou à disposição!',

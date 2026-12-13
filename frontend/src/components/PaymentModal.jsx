@@ -15,6 +15,8 @@ export default function PaymentModal({
   selectedCount,
   valorFotoExtra,
   mercadoPagoToken = '',
+  photographerId = '',
+  hasOnlinePix = false,
   photographerWhatsapp = '',
   paymentContext = 'selection'
 }) {
@@ -23,6 +25,8 @@ export default function PaymentModal({
   const valorUnitario = parseFloat(valorFotoExtra) || 0;
   const totalAmount = extraCount * valorUnitario;
   const effectiveToken = String(mercadoPagoToken || '').trim();
+  const effectivePhotographerId = String(photographerId || evento?.photographer_id || '').trim();
+  const canGeneratePix = Boolean(hasOnlinePix || effectiveToken);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -43,7 +47,7 @@ export default function PaymentModal({
       return;
     }
 
-    if (!effectiveToken) {
+    if (!canGeneratePix) {
       setPixData(null);
       setIsApproved(false);
       setLoading(false);
@@ -77,6 +81,7 @@ export default function PaymentModal({
         payerEmail: cliente?.email || 'cliente.pagador@gmail.com',
         payerName: cliente?.nome || 'Cliente',
         accessToken: effectiveToken,
+        photographerId: effectivePhotographerId,
         externalReference: `${isAlbumPayment ? 'album_' : ''}${evento?.id || 'evt'}_${cliente?.id || 'cli'}_${Date.now()}`
       });
 
@@ -114,7 +119,8 @@ export default function PaymentModal({
       if (approvedTriggered) return;
       const res = await checkPixPaymentStatus({
         paymentId: pixData.paymentId,
-        accessToken: effectiveToken
+        accessToken: effectiveToken,
+        photographerId: effectivePhotographerId
       });
 
       if (res.success && res.isApproved && !approvedTriggered) {
