@@ -54,7 +54,7 @@ export const BILLING_MODE_LIST = [
   BILLING_MODES.hybrid
 ];
 
-export const WELCOME_BONUS_CREDITS = 200;
+export const WELCOME_BONUS_CREDITS = 300;
 
 /**
  * Pacotes de Créditos de Fotos (padrão Selpics — 60% do valor de referência).
@@ -114,8 +114,8 @@ export const PLANS = {
     tagline: 'Ideal para começar e testar a plataforma',
     priceMonthly: 0,
     priceLabel: 'Grátis',
-    storageLimitBytes: 500 * MB, // 500 MB
-    storageLabel: '500 MB',
+    storageLimitBytes: 200 * MB, // 200 MB
+    storageLabel: '200 MB',
     maxActiveGalleries: 3,
     features: {
       customBranding: false,      // Logo e cores personalizadas
@@ -128,7 +128,7 @@ export const PLANS = {
     },
     highlights: [
       'Até 3 galerias ativas simultâneas',
-      '500 MB de armazenamento rápido (R2)',
+      '200 MB de armazenamento rápido (R2)',
       'Marca d’água personalizável em texto',
       'Link mágico e envio pelo WhatsApp Web',
       'Seleção com limite de fotos e extras'
@@ -367,7 +367,8 @@ export function createDefaultPhotographerProfile({
   studioName = '',
   whatsapp = '',
   plan = 'starter',
-  billingMode = 'storage'
+  billingMode = 'storage',
+  requiresEmailVerification = false
 }) {
   const resolvedStudio = (studioName || displayName || 'Meu Estúdio Fotográfico').trim();
   const resolvedPlan = PLANS[plan] ? plan : 'starter';
@@ -395,6 +396,7 @@ export function createDefaultPhotographerProfile({
     photo_credits_used: 0,
     storage_used_bytes: 0,
     storage_limit_bytes: initialStorageLimit,
+    requires_email_verification: Boolean(requiresEmailVerification),
     mercado_pago_configured: false,
     mercado_pago_ativo: false,
     template_mensagem:

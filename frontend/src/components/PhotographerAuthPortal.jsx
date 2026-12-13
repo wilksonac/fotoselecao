@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { PLAN_LIST, CREDIT_PACKS, WELCOME_BONUS_CREDITS } from '../lib/plans';
+import { PLAN_LIST, PLANS, CREDIT_PACKS, WELCOME_BONUS_CREDITS } from '../lib/plans';
 
 const DEMO_PHOTOS = [
   {
@@ -351,7 +351,7 @@ export default function PhotographerAuthPortal({
             <div className="lg:col-span-7 space-y-7">
               <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-amber-200 text-xs font-medium">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span>Comece grátis: escolha Plano Mensal (500 MB) ou Créditos ({WELCOME_BONUS_CREDITS} fotos)</span>
+                <span>Comece grátis: escolha Plano Mensal ({PLANS.starter.storageLabel}) ou Créditos ({WELCOME_BONUS_CREDITS} fotos)</span>
               </div>
 
               <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.75rem] font-normal text-white leading-[1.06] tracking-tight">
@@ -620,7 +620,7 @@ export default function PhotographerAuthPortal({
                             </span>
                           </div>
                           <div className={`text-[10px] mt-1 leading-snug ${selectedBillingMode === 'storage' ? 'text-amber-300' : 'text-stone-500'}`}>
-                            Starter Grátis • 500 MB na nuvem
+                            Starter Grátis • {PLANS.starter.storageLabel} na nuvem
                           </div>
                         </button>
 
@@ -646,7 +646,7 @@ export default function PhotographerAuthPortal({
                       </div>
                       <p className="text-[11px] text-stone-400 mt-1.5">
                         {selectedBillingMode === 'storage'
-                          ? 'Você começa com 500 MB grátis na nuvem (sem créditos) e pode subir para Pro, Studio ou Master quando quiser.'
+                          ? `Você começa com ${PLANS.starter.storageLabel} grátis na nuvem (sem créditos) e pode subir para Pro, Studio ou Master quando quiser.`
                           : `Você começa com ${WELCOME_BONUS_CREDITS} créditos grátis (1 foto = 1 crédito, sem mensalidade) e recarrega quando precisar.`}
                       </p>
                     </div>
@@ -1209,7 +1209,7 @@ export default function PhotographerAuthPortal({
 
         <div className="mt-8 text-center">
           <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-50 border border-amber-200/80 text-amber-900 text-xs font-medium">
-            No cadastro você escolhe apenas 1 modelo: <strong>500 MB grátis no Plano Mensal</strong> ou <strong>{WELCOME_BONUS_CREDITS} créditos grátis no modelo Por Créditos</strong>.
+            No cadastro você escolhe apenas 1 modelo: <strong>{PLANS.starter.storageLabel} grátis no Plano Mensal</strong> ou <strong>{WELCOME_BONUS_CREDITS} créditos grátis no modelo Por Créditos</strong>.
           </span>
         </div>
       </section>

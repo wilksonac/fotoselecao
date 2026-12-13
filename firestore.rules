@@ -28,11 +28,11 @@ service cloud.firestore {
             (
               (!('billing_mode' in request.resource.data) || request.resource.data.billing_mode == 'storage')
               && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance == 0)
-              && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes <= 524288000)
+              && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes <= 209715200)
             )
             || (
               request.resource.data.billing_mode == 'credits'
-              && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 200)
+              && (!('photo_credits_balance' in request.resource.data) || request.resource.data.photo_credits_balance <= 300)
               && (!('storage_limit_bytes' in request.resource.data) || request.resource.data.storage_limit_bytes == 0)
             )
           )

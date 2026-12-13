@@ -5,6 +5,7 @@ const UploadQueue = lazy(() => import('./components/UploadQueue'));
 const PhotoVirtualGrid = lazy(() => import('./components/PhotoVirtualGrid'));
 import PhotographerAuthPortal from './components/PhotographerAuthPortal';
 import PhotographerProfileModal from './components/PhotographerProfileModal';
+import EmailVerificationScreen from './components/EmailVerificationScreen';
 import {
   getPhotographerPlan,
   createDefaultPhotographerProfile,
@@ -33,6 +34,7 @@ import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc, arra
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signOut,
   onAuthStateChanged
@@ -239,6 +241,7 @@ export default function App() {
   // Estados de Autenticação do Fotógrafo (Multi-Tenant Firebase Auth)
   const [currentUser, setCurrentUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
   const [photographerProfile, setPhotographerProfile] = useState(null);
   const [magicPhotographerProfile, setMagicPhotographerProfile] = useState(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -4248,9 +4251,17 @@ export default function App() {
         studioName,
         whatsapp,
         plan: 'starter',
-        billingMode: normalizedBillingMode
+        billingMode: normalizedBillingMode,
+        requiresEmailVerification: true
       });
       await setDoc(doc(db, 'photographers', uid), newProfile, { merge: true });
+      setEmailVerifiedOverride(false);
+      // Envia e-mail nativo de confirmação do Firebase Auth (verificação em 2 etapas)
+      try {
+        await sendEmailVerification(cred.user);
+      } catch (verifyErr) {
+        console.warn('[AUTH] Não foi possível disparar e-mail de verificação automático:', verifyErr?.code);
+      }
       setPhotographerProfile(newProfile);
       setActiveTab('admin');
     } catch (err) {
@@ -4299,7 +4310,29 @@ export default function App() {
   const handleAdminLogout = async () => {
     if (auth) await signOut(auth);
     setPhotographerProfile(null);
+    setEmailVerifiedOverride(false);
     setActiveTab('admin');
+  };
+
+  const handleCheckEmailVerified = async () => {
+    if (!auth?.currentUser) return false;
+    await auth.currentUser.reload();
+    if (auth.currentUser.emailVerified) {
+      setEmailVerifiedOverride(true);
+      if (db) {
+        updateDoc(doc(db, 'photographers', auth.currentUser.uid), {
+          requires_email_verification: false,
+          email_verified_at: new Date().toISOString()
+        }).catch(() => {});
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const handleResendVerificationEmail = async () => {
+    if (!auth?.currentUser) throw new Error('Sessão expirada. Faça login novamente.');
+    await sendEmailVerification(auth.currentUser);
   };
 
   const activeEvent = eventos.find((e) => e.id === activeEventId);
@@ -4739,6 +4772,22 @@ export default function App() {
           </Suspense>
         </main>
       </div>
+    );
+  }
+
+  if (
+    photographerProfile?.requires_email_verification &&
+    !currentUser?.emailVerified &&
+    !emailVerifiedOverride
+  ) {
+    return (
+      <EmailVerificationScreen
+        email={currentUser?.email || photographerProfile?.email || ''}
+        studioName={photographerProfile?.studio_name || photographerProfile?.nome || ''}
+        onCheckVerified={handleCheckEmailVerified}
+        onResendEmail={handleResendVerificationEmail}
+        onLogout={handleAdminLogout}
+      />
     );
   }
 
