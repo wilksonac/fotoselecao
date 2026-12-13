@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, setDoc, updateDoc, deleteField, increment } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, deleteField, increment } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { deleteKeysFromR2, extractR2KeyFromUrl } from '../lib/r2Storage';
+import { loadEventChunkedPhotos, deleteEventChunkedPhotos } from '../lib/photoChunks';
 import SuperAdminPlatformConfigTab from './SuperAdminPlatformConfigTab';
 import {
   PLANS,
@@ -442,6 +444,133 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
     } catch (err) {
       console.error('[SUPER ADMIN] Erro ao resetar overrides:', err);
       showToast('Erro ao resetar overrides.', 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  // Coleta todas as chaves R2 (fotos + miniaturas + logo) de um fotógrafo
+  const collectPhotographerR2Keys = async (photographer, userEvents, includeLogo = false) => {
+    const keys = [];
+    if (includeLogo) {
+      if (photographer.logo_storage_path) keys.push(photographer.logo_storage_path);
+      else if (photographer.logo_url) {
+        const k = extractR2KeyFromUrl(photographer.logo_url);
+        if (k) keys.push(k);
+      }
+    }
+    for (const evt of userEvents) {
+      let photos = Array.isArray(evt.fotos) ? evt.fotos : [];
+      if (evt.fotos_em_lotes) {
+        try {
+          const chunked = await loadEventChunkedPhotos(db, evt.id);
+          if (chunked.length > 0) photos = chunked;
+        } catch (err) {
+          console.warn(`[SUPER ADMIN] Falha ao ler lotes da galeria ${evt.id}:`, err);
+        }
+      }
+      photos.forEach((ph) => {
+        if (!ph || ph.storage_removido) return;
+        const mainKey = ph.storagePath || extractR2KeyFromUrl(ph.url_storage || ph.url || '');
+        const thumbKey = ph.thumbStoragePath || extractR2KeyFromUrl(ph.url_thumb || '');
+        if (mainKey) keys.push(mainKey);
+        if (thumbKey) keys.push(thumbKey);
+      });
+    }
+    return Array.from(new Set(keys.filter(Boolean)));
+  };
+
+  // Libera todo o armazenamento R2 de um fotógrafo (mantendo a conta ativa)
+  const handlePurgePhotographerStorage = async (photographer) => {
+    const label = photographer.studio_name || photographer.email || photographer.id;
+    const userEvents = eventsRaw.filter((e) => e.photographer_id === photographer.id);
+    if (
+      !window.confirm(
+        `Liberar todo o storage na nuvem (R2) de "${label}"?\n\nIsso vai apagar permanentemente todas as fotos de ${userEvents.length} galeria(s) do Cloudflare R2 e zerar o consumo de MB, mantendo a conta do fotógrafo ativa.`
+      )
+    ) {
+      return;
+    }
+
+    setSavingUid(photographer.id);
+    try {
+      const keys = await collectPhotographerR2Keys(photographer, userEvents, false);
+      let deletedR2 = 0;
+      if (keys.length > 0) {
+        const r2Res = await deleteKeysFromR2(keys);
+        deletedR2 = r2Res?.deleted || 0;
+      }
+
+      for (const evt of userEvents) {
+        if (evt.fotos_em_lotes) {
+          await deleteEventChunkedPhotos(db, evt.id).catch(() => {});
+        }
+        await updateDoc(doc(db, 'eventos', evt.id), {
+          fotos: [],
+          fotos_count: 0,
+          total_fotos: 0,
+          storage_bytes: 0,
+          storage_limpo: true,
+          storage_limpo_em: new Date().toISOString()
+        });
+      }
+
+      await updateDoc(doc(db, 'photographers', photographer.id), {
+        storage_used_bytes: 0,
+        updated_at: new Date().toISOString()
+      });
+
+      showToast(
+        `Storage de ${label} liberado! ${deletedR2} arquivo(s) removido(s) do R2 em ${userEvents.length} galeria(s).`
+      );
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao liberar storage:', err);
+      showToast(`Erro ao liberar storage: ${err?.message || 'verifique o servidor R2'}`, 'error');
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  // Exclui completamente o usuário (fotos R2, galerias, clientes e perfil no Firestore)
+  const handleDeletePhotographerAccount = async (photographer) => {
+    const label = photographer.studio_name || photographer.email || photographer.id;
+    const userEvents = eventsRaw.filter((e) => e.photographer_id === photographer.id);
+    const userClients = clientsRaw.filter((c) => c.photographer_id === photographer.id);
+
+    if (
+      !window.confirm(
+        `⚠️ EXCLUIR PERMANENTEMENTE o usuário "${label}" (${photographer.email})?\n\nSerão apagados:\n• Todas as fotos no Cloudflare R2\n• ${userEvents.length} galeria(s)\n• ${userClients.length} cliente(s)\n• O perfil do fotógrafo\n\nEssa ação NÃO pode ser desfeita!`
+      )
+    ) {
+      return;
+    }
+
+    setSavingUid(photographer.id);
+    try {
+      const keys = await collectPhotographerR2Keys(photographer, userEvents, true);
+      if (keys.length > 0) {
+        await deleteKeysFromR2(keys).catch((err) =>
+          console.warn('[SUPER ADMIN] Aviso ao limpar R2 durante exclusão:', err)
+        );
+      }
+
+      for (const evt of userEvents) {
+        if (evt.fotos_em_lotes) {
+          await deleteEventChunkedPhotos(db, evt.id).catch(() => {});
+        }
+        await deleteDoc(doc(db, 'eventos', evt.id));
+      }
+
+      for (const cli of userClients) {
+        await deleteDoc(doc(db, 'clientes', cli.id));
+      }
+
+      await deleteDoc(doc(db, 'photographers', photographer.id));
+      setExpandedUid(null);
+      showToast(`Usuário "${label}" e todos os seus dados/fotos foram excluídos com sucesso.`);
+    } catch (err) {
+      console.error('[SUPER ADMIN] Erro ao excluir usuário:', err);
+      showToast(`Erro ao excluir usuário: ${err?.message || 'verifique as regras do Firestore'}`, 'error');
     } finally {
       setSavingUid(null);
     }
@@ -1376,6 +1505,36 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
                         })}
                       </div>
                     </div>
+                    </div>
+
+                    {/* Zona de Limpeza de Storage e Exclusão da Conta */}
+                    <div className="bg-red-50/50 rounded-xl p-4 border border-red-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-red-900">
+                          ⚠️ Limpeza de Storage & Exclusão de Conta
+                        </h4>
+                        <p className="text-[11px] text-red-800/80 mt-0.5">
+                          Libere todas as fotos da nuvem R2 mantendo o cadastro, ou exclua permanentemente o usuário e todos os seus dados.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => handlePurgePhotographerStorage(p)}
+                          className="px-3.5 py-2 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold transition-colors disabled:opacity-50"
+                        >
+                          🧹 Liberar Storage (R2)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => handleDeletePhotographerAccount(p)}
+                          className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                        >
+                          🗑️ Excluir Usuário
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}

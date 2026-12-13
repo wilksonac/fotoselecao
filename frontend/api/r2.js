@@ -188,6 +188,16 @@ export default async function handler(req, res) {
 
   const photographerUid = authResult.uid;
   const tenantPrefix = `photographers/${photographerUid}/`;
+  const superAdminEmails = Array.from(
+    new Set([
+      'wilkson@gmail.com',
+      ...String(process.env.SUPER_ADMIN_EMAILS || process.env.VITE_SUPER_ADMIN_EMAILS || '')
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean)
+    ])
+  );
+  const isSuperAdmin = superAdminEmails.includes(String(authResult.email || '').trim().toLowerCase());
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
   const action = String(body.action || '').trim().toLowerCase();
@@ -236,8 +246,11 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, deleted: 0, failed: 0 });
       }
 
-      // Validação estrita de tenant: fotógrafo só pode excluir arquivos dentro da própria pasta
-      const forbidden = uniqueKeys.filter((k) => !k.startsWith(tenantPrefix));
+      // Validação estrita de tenant: fotógrafo só pode excluir arquivos dentro da própria pasta;
+      // Super Admin pode limpar arquivos de qualquer pasta `photographers/...`.
+      const forbidden = uniqueKeys.filter((k) =>
+        isSuperAdmin ? !k.startsWith('photographers/') : !k.startsWith(tenantPrefix)
+      );
       if (forbidden.length > 0) {
         return res.status(403).json({
           error: 'Permissão negada: tentativa de excluir arquivos fora da pasta do fotógrafo.'

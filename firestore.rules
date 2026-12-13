@@ -70,7 +70,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if false;
+      allow delete: if isSuperAdmin();
 
       // Segredos privados do fotógrafo (ex: token Mercado Pago) — NUNCA legíveis publicamente!
       match /private/{docId} {
@@ -119,8 +119,11 @@ service cloud.firestore {
       // Subcoleção de lotes de fotos (photoChunks)
       match /{subcollection}/{docId} {
         allow read: if true;
-        allow write: if isSignedIn()
-          && get(/databases/$(database)/documents/eventos/$(eventId)).data.photographer_id == request.auth.uid;
+        allow write: if isSuperAdmin()
+          || (
+            isSignedIn()
+            && get(/databases/$(database)/documents/eventos/$(eventId)).data.photographer_id == request.auth.uid
+          );
       }
     }
 
