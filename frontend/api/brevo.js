@@ -7,7 +7,7 @@
 import { verifyFirebaseAdmin, isAllowedOrigin, escapeHtml } from "./_verifyAdmin.js";
 
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || "contato@fotoselecao.com.br";
-const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || "FOTOSELECAO";
+const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || "FOTO SELEÇÃO";
 const SITE_URL = process.env.SITE_URL || "https://fotoselecao-zeta.vercel.app";
 
 function isValidEmail(email) {
@@ -32,7 +32,7 @@ function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitl
   const safeName = escapeHtml(String(clientName || "Cliente").slice(0, 120));
   const safeEmail = escapeHtml(String(clientEmail || "").slice(0, 160));
   const safeGallery = escapeHtml(String(galleryTitle || "Galeria").slice(0, 160));
-  const safeStudio = escapeHtml(String(studioName || BREVO_SENDER_NAME || "FOTOSELECAO").slice(0, 120));
+  const safeStudio = escapeHtml(String(studioName || BREVO_SENDER_NAME || "FOTO SELEÇÃO").slice(0, 120));
   const safeSelected = Math.max(0, Math.min(100000, parseInt(selectedCount, 10) || 0));
   const safeTotal = Math.max(0, Math.min(100000, parseInt(totalCount, 10) || 0));
   const year = new Date().getFullYear();
@@ -61,7 +61,7 @@ function buildSelectionFinalizedTemplates({ clientName, clientEmail, galleryTitl
     </div>
   `;
 
-  const clientSubject = `Sua seleção de fotos foi finalizada! - ${String(studioName || BREVO_SENDER_NAME || "FOTOSELECAO").slice(0, 60)}`;
+  const clientSubject = `Sua seleção de fotos foi finalizada! - ${String(studioName || BREVO_SENDER_NAME || "FOTO SELEÇÃO").slice(0, 60)}`;
   const clientHtmlContent = `
     <div style="font-family: 'Georgia', serif; max-width: 600px; margin: 0 auto; padding: 40px 30px; border: 1px solid #e7e5e4; border-radius: 8px; color: #1c1917; background-color: #fafaf9;">
       <div style="text-align: center; margin-bottom: 30px;">

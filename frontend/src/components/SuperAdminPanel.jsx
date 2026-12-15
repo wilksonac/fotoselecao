@@ -816,7 +816,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
             👑 Super Admin · Dono do SaaS
           </div>
           <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-stone-900">
-            Gestão da Plataforma FOTOSELECAO
+            Gestão da Plataforma FOTO SELEÇÃO
           </h1>
           <p className="text-xs text-stone-500 mt-1">
             Gerencie fotógrafos cadastrados, planos, limites de armazenamento no R2 e liberação de recursos.

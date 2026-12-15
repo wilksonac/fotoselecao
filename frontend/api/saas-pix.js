@@ -172,7 +172,7 @@ export default async function handler(req, res) {
         },
         body: JSON.stringify({
           transaction_amount: Number(catalogItem.amount.toFixed(2)),
-          description: `FOTOSELECAO - ${catalogItem.label}`,
+          description: `FOTO SELEÇÃO - ${catalogItem.label}`,
           payment_method_id: 'pix',
           date_of_expiration: expirationDate,
           external_reference: externalReference,
@@ -324,7 +324,7 @@ export default async function handler(req, res) {
         amount: Number(data.transaction_amount || catalogItem?.amount || 0),
         type: refType,
         itemId: refItemId,
-        label: catalogItem?.label || data.description || 'Assinatura FOTOSELECAO',
+        label: catalogItem?.label || data.description || 'Assinatura FOTO SELEÇÃO',
         planId: catalogItem?.planId || null,
         creditsAmount: catalogItem?.credits || 0
       });

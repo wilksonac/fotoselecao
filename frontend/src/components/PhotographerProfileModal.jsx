@@ -245,7 +245,7 @@ export default function PhotographerProfileModal({
     ? (cleanSupportPhone.startsWith('55') ? cleanSupportPhone : `55${cleanSupportPhone}`)
     : '';
   const buildSupportWhatsappUrl = (item) => {
-    const msg = `Olá! Acabei de solicitar/pagar *${item.label}* (${item.priceLabel}) no FOTOSELECAO.\nEstúdio: ${profile?.studio_name || profile?.nome || '-'}\nE-mail: ${profile?.email || '-'}\nSegue o comprovante para liberação!`;
+    const msg = `Olá! Acabei de solicitar/pagar *${item.label}* (${item.priceLabel}) no FOTO SELEÇÃO.\nEstúdio: ${profile?.studio_name || profile?.nome || '-'}\nE-mail: ${profile?.email || '-'}\nSegue o comprovante para liberação!`;
     return formattedSupportPhone
       ? `https://api.whatsapp.com/send?phone=${formattedSupportPhone}&text=${encodeURIComponent(msg)}`
       : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;

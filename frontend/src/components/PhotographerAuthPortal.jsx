@@ -169,7 +169,7 @@ export default function PhotographerAuthPortal({
     e.preventDefault();
     if (!contactName.trim() || !contactMessage.trim()) return;
     const lines = [
-      `Olá! Vim pelo site *FOTOSELECAO*.`,
+      `Olá! Vim pelo site *FOTO SELEÇÃO*.`,
       `*Nome:* ${contactName.trim()}`,
       contactInfo.trim() ? `*Contato:* ${contactInfo.trim()}` : null,
       `*Mensagem:* ${contactMessage.trim()}`
@@ -296,7 +296,7 @@ export default function PhotographerAuthPortal({
             </div>
             <div>
               <span className="font-serif text-xl font-semibold tracking-wider text-white block leading-none">
-                {site.brandName || 'FOTOSELECAO'}
+                {site.brandName || 'FOTO SELEÇÃO'}
               </span>
               <span className="text-[9px] uppercase tracking-[0.24em] text-amber-300/80 block mt-0.5">
                 {site.brandSubtitle || 'Prova & Seleção'}
@@ -1344,7 +1344,7 @@ export default function PhotographerAuthPortal({
 
               <div className="space-y-3.5 pt-2">
                 <a
-                  href={`https://wa.me/${SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('Olá! Vim pelo site FOTOSELECAO e gostaria de tirar uma dúvida.')}`}
+                  href={`https://wa.me/${SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent('Olá! Vim pelo site FOTO SELEÇÃO e gostaria de tirar uma dúvida.')}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="group flex items-center gap-4 p-4 rounded-2xl bg-[#FAF9F6] border border-stone-200/90 hover:border-emerald-400/70 hover:bg-emerald-50/40 transition-all"
@@ -1502,7 +1502,7 @@ export default function PhotographerAuthPortal({
             <span className="w-7 h-7 rounded-lg bg-stone-900 text-white flex items-center justify-center font-serif text-sm font-semibold">
               FS
             </span>
-            <span className="font-serif text-base font-semibold text-stone-900">FOTOSELECAO</span>
+            <span className="font-serif text-base font-semibold text-stone-900">FOTO SELEÇÃO</span>
           </div>
           <p className="text-center">
             Plataforma de Prova, Seleção e Entrega de Fotos para Fotógrafos Profissionais.

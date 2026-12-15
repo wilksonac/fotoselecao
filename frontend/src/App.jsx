@@ -1085,7 +1085,7 @@ export default function App() {
     const defaultWatermark =
       photographerProfile?.watermark_text ||
       photographerProfile?.studio_name?.toUpperCase() ||
-      'FOTOSELECAO';
+      'FOTO SELEÇÃO';
 
     const newEvent = {
       id: `evt_${Date.now()}`,
@@ -4456,7 +4456,7 @@ export default function App() {
 
   // Renderização específica para link mágico (?gallery=token)
   if (activeTab === 'magic-client' && selectedGalleryToken) {
-    const galleryBrandName = magicPhotographerProfile?.studio_name || 'FOTOSELECAO';
+    const galleryBrandName = magicPhotographerProfile?.studio_name || 'FOTO SELEÇÃO';
     const galleryBrandColor = magicPhotographerProfile?.brand_color || '#1c1917';
     const galleryBrandLogo = magicPhotographerProfile?.logo_url || '';
     const galleryPlan = getPhotographerPlan(magicPhotographerProfile);
@@ -4468,7 +4468,7 @@ export default function App() {
             <div className="w-12 h-12 bg-stone-900 text-white rounded-xl flex items-center justify-center font-serif text-lg tracking-widest shadow-sm mx-auto animate-spin" style={{ animationDuration: '3s' }}>
               FS
             </div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">FOTOSELECAO</p>
+            <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">FOTO SELEÇÃO</p>
             <p className="text-[9px] text-stone-400">Carregando galeria...</p>
           </div>
         </div>
@@ -4792,7 +4792,7 @@ export default function App() {
           <div className="w-12 h-12 bg-stone-900 text-white rounded-xl flex items-center justify-center font-serif text-lg font-semibold mx-auto">
             FS
           </div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">FOTOSELECAO</p>
+          <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-stone-400">FOTO SELEÇÃO</p>
         </div>
       </div>
     );
@@ -4822,7 +4822,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-serif text-base sm:text-lg font-semibold text-stone-900 leading-tight">
-                FOTOSELECAO
+                FOTO SELEÇÃO
               </h1>
               <p className="text-[10px] text-amber-700 uppercase tracking-widest font-bold leading-none">
                 👑 Painel Super Admin
@@ -4907,7 +4907,7 @@ export default function App() {
               {studioDisplayName}
             </h1>
             <p className="text-[10px] text-stone-400 uppercase tracking-widest leading-none">
-              FOTOSELECAO ·{' '}
+              FOTO SELEÇÃO ·{' '}
               {effectivePlan.courtesy?.active
                 ? `🎁 Cortesia ${effectivePlan.name} (${effectivePlan.courtesy.daysLeft}d)`
                 : effectivePlan.billingMode === 'credits'

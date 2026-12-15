@@ -353,7 +353,7 @@ export default function AdminDashboard({
   const defaultStudioWatermark =
     photographerProfile?.watermark_text ||
     photographerProfile?.studio_name?.toUpperCase() ||
-    'FOTOSELECAO';
+    'FOTO SELEÇÃO';
   const [marcaDaguaTexto, setMarcaDaguaTexto] = useState(defaultStudioWatermark);
   const [marcaDaguaOpacidade, setMarcaDaguaOpacidade] = useState(30);
   const [marcaDaguaMiniaturas, setMarcaDaguaMiniaturas] = useState(true);
@@ -1009,7 +1009,7 @@ export default function AdminDashboard({
   const [shareForm, setShareForm] = useState({
     observacoes: '',
     emailSuporte: photographerProfile?.email || contato?.email || '',
-    nomeFotografo: photographerProfile?.studio_name || photographerProfile?.nome || 'FOTOSELECAO',
+    nomeFotografo: photographerProfile?.studio_name || photographerProfile?.nome || 'FOTO SELEÇÃO',
     prazo: '',
     customMessage: ''
   });

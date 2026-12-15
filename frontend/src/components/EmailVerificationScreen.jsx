@@ -89,7 +89,7 @@ export default function EmailVerificationScreen({
         </div>
 
         <div className="text-left bg-stone-50 border border-stone-200/80 rounded-2xl p-4 text-xs text-stone-600 space-y-1.5">
-          <p><strong className="text-stone-800">1.</strong> Abra o e-mail de verificação enviado pelo <strong>FOTOSELECAO</strong> (verifique também o Spam).</p>
+          <p><strong className="text-stone-800">1.</strong> Abra o e-mail de verificação enviado pelo <strong>FOTO SELEÇÃO</strong> (verifique também o Spam).</p>
           <p><strong className="text-stone-800">2.</strong> Clique no link de confirmação.</p>
           <p><strong className="text-stone-800">3.</strong> Volte aqui e clique no botão abaixo para entrar no seu painel.</p>
         </div>

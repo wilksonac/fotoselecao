@@ -40,7 +40,7 @@ export function buildDefaultPlatformConfig() {
 
   return {
     site: {
-      brandName: 'FOTOSELECAO',
+      brandName: 'FOTO SELEÇÃO',
       brandSubtitle: 'Prova & Seleção',
       heroTitle: 'A vitrine que suas fotos merecem e vende extras no piloto automático.',
       heroSubtitle:
