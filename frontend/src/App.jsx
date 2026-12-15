@@ -5,6 +5,8 @@ const UploadQueue = lazy(() => import('./components/UploadQueue'));
 const PhotoVirtualGrid = lazy(() => import('./components/PhotoVirtualGrid'));
 import PhotographerAuthPortal from './components/PhotographerAuthPortal';
 import PhotographerProfileModal from './components/PhotographerProfileModal';
+import FeatureSuggestionModal from './components/FeatureSuggestionModal';
+import PhotographerGuideModal from './components/PhotographerGuideModal';
 import EmailVerificationScreen from './components/EmailVerificationScreen';
 import * as faceMod from './lib/faceRecognition';
 import {
@@ -251,6 +253,9 @@ export default function App() {
   const [photographerProfile, setPhotographerProfile] = useState(null);
   const [magicPhotographerProfile, setMagicPhotographerProfile] = useState(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showSuggestionModal, setShowSuggestionModal] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
+  const [guideSubTabRequest, setGuideSubTabRequest] = useState(null);
   const [profileModalInitialTab, setProfileModalInitialTab] = useState('brand');
   const openProfileModal = (tab = 'brand') => {
     setProfileModalInitialTab(tab);
@@ -4881,9 +4886,9 @@ export default function App() {
   const storagePct = getStorageUsagePercent(storageUsedBytes, effectivePlan.storageLimitBytes);
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-stone-800 flex flex-col font-sans selection:bg-stone-200">
+    <div className="min-h-screen bg-[#F1EFEA] text-stone-800 flex flex-col font-sans selection:bg-stone-200">
       {/* Cabeçalho do Painel SaaS FOTOSELECAO */}
-      <header className="sticky top-0 z-[50] bg-white/95 backdrop-blur-md border-b border-stone-200/80 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+      <header className="sticky top-0 z-[50] bg-white/95 backdrop-blur-md border-b border-stone-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
         <div
           onClick={() => setActiveTab('admin')}
           className="flex items-center gap-3 cursor-pointer"
@@ -4966,6 +4971,26 @@ export default function App() {
                 </span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGuideModal(true)}
+            title="Abrir guia passo a passo de uso do sistema"
+            className="px-3 py-1.5 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-stone-800 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+          >
+            <span aria-hidden="true">📖</span>
+            <span>Guia de Uso</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSuggestionModal(true)}
+            title="Enviar uma sugestão de melhoria para o sistema"
+            className="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+          >
+            <span aria-hidden="true">💡</span>
+            <span>Sugerir melhoria</span>
           </button>
 
           <button
@@ -5067,6 +5092,9 @@ export default function App() {
               effectivePlan={effectivePlan}
               storageUsedBytes={storageUsedBytes}
               onOpenProfileModal={(tab) => openProfileModal(typeof tab === 'string' ? tab : 'brand')}
+              onOpenSuggestionModal={() => setShowSuggestionModal(true)}
+              onOpenGuideModal={() => setShowGuideModal(true)}
+              externalSubTabRequest={guideSubTabRequest}
               onAddCliente={handleAddCliente}
               onDeleteCliente={handleDeleteCliente}
               onMergeDuplicateClients={handleMergeDuplicateClients}
@@ -5128,6 +5156,32 @@ export default function App() {
           initialTab={profileModalInitialTab}
           onSaveProfile={handleSavePhotographerProfile}
           onClose={() => setShowProfileModal(false)}
+        />
+      )}
+
+      {showSuggestionModal && (
+        <FeatureSuggestionModal
+          currentUser={currentUser}
+          photographerProfile={photographerProfile}
+          planName={effectivePlan.name}
+          brandName={platformConfig?.brandName || 'FotoSeleção'}
+          onClose={() => setShowSuggestionModal(false)}
+        />
+      )}
+
+      {showGuideModal && (
+        <PhotographerGuideModal
+          brandName={platformConfig?.brandName || 'FotoSeleção'}
+          photographerProfile={photographerProfile}
+          clientesCount={clientes.length}
+          eventosCount={eventos.length}
+          onNavigateTab={(tab) => {
+            setActiveTab('admin');
+            setGuideSubTabRequest({ tab, ts: Date.now() });
+          }}
+          onOpenProfileModal={(tab) => openProfileModal(tab || 'brand')}
+          onOpenSuggestionModal={() => setShowSuggestionModal(true)}
+          onClose={() => setShowGuideModal(false)}
         />
       )}
     </div>

@@ -4,6 +4,7 @@ import { db } from '../lib/firebase';
 import { deleteKeysFromR2, extractR2KeyFromUrl } from '../lib/r2Storage';
 import { loadEventChunkedPhotos, deleteEventChunkedPhotos } from '../lib/photoChunks';
 import SuperAdminPlatformConfigTab from './SuperAdminPlatformConfigTab';
+import SuperAdminSuggestionsTab from './SuperAdminSuggestionsTab';
 import {
   PLANS,
   PLAN_LIST,
@@ -59,7 +60,8 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
   const [eventsRaw, setEventsRaw] = useState([]);
   const [clientsRaw, setClientsRaw] = useState([]);
   const [payments, setPayments] = useState([]);
-  const [activeAdminTab, setActiveAdminTab] = useState('photographers'); // 'photographers' | 'payments' | 'billing'
+  const [suggestions, setSuggestions] = useState([]);
+  const [activeAdminTab, setActiveAdminTab] = useState('photographers'); // 'photographers' | 'payments' | 'suggestions' | 'billing' | 'platform'
   const [billingForm, setBillingForm] = useState({
     pix_key: '',
     merchant_name: 'FOTOSELECAO',
@@ -147,6 +149,19 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       }
     );
 
+    const unsubSuggestions = onSnapshot(
+      collection(db, 'feature_suggestions'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+        setSuggestions(list);
+      },
+      (err) => {
+        console.error('[SUPER ADMIN] Erro ao carregar sugestões:', err);
+      }
+    );
+
     const unsubBilling = onSnapshot(
       doc(db, 'saas_settings', 'billing'),
       (snap) => {
@@ -175,6 +190,7 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
       unsubEvents();
       unsubClients();
       unsubPayments();
+      unsubSuggestions();
       unsubBilling();
     };
   }, []);
@@ -933,6 +949,23 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
 
         <button
           type="button"
+          onClick={() => setActiveAdminTab('suggestions')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-2 ${
+            activeAdminTab === 'suggestions'
+              ? 'bg-stone-900 text-white shadow-xs'
+              : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+          }`}
+        >
+          <span>💡 Sugestões</span>
+          {suggestions.filter((s) => (s.status || 'nova') === 'nova').length > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+              {suggestions.filter((s) => (s.status || 'nova') === 'nova').length} nova{suggestions.filter((s) => (s.status || 'nova') === 'nova').length === 1 ? '' : 's'}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveAdminTab('billing')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
             activeAdminTab === 'billing'
@@ -955,6 +988,14 @@ export default function SuperAdminPanel({ currentUser, onBack }) {
           ⚙️ Configurar Site & Planos
         </button>
       </div>
+
+      {/* TAB: Sugestões dos Fotógrafos */}
+      {activeAdminTab === 'suggestions' && (
+        <SuperAdminSuggestionsTab
+          suggestions={suggestions}
+          showToast={showToast}
+        />
+      )}
 
       {/* TAB: Configuração Dinâmica do Site & Planos */}
       {activeAdminTab === 'platform' && (

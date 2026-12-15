@@ -124,3 +124,53 @@ export async function sendSelectionFinalizedEmails({ clientName, clientEmail, ga
     return [{ success: false, error: error.message }];
   }
 }
+
+/**
+ * Notifies the Super Admin when a photographer submits a feature suggestion.
+ */
+export async function sendFeatureSuggestionNotification({
+  photographerName,
+  studioName,
+  photographerEmail,
+  planName,
+  title,
+  description,
+  links = [],
+  images = [],
+  brandName = "FotoSeleção"
+}) {
+  try {
+    const authHeaders = await getAdminAuthHeaders();
+    const response = await fetch("/api/brevo", {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        ...authHeaders,
+      },
+      body: JSON.stringify({
+        template: "feature_suggestion",
+        photographerName,
+        studioName,
+        photographerEmail,
+        planName,
+        title,
+        description,
+        links,
+        images,
+        brandName,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Brevo API Error (${response.status}): ${errorText}`);
+    }
+
+    const result = await response.json();
+    return { success: true, messageId: result.messageId };
+  } catch (error) {
+    console.warn("Feature suggestion email notification skipped/failed:", error?.message || error);
+    return { success: false, error: error.message };
+  }
+}
