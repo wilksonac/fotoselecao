@@ -498,6 +498,10 @@ export function createDefaultPhotographerProfile({
     face_credits_used: 0,
     storage_used_bytes: 0,
     storage_limit_bytes: initialStorageLimit,
+    subscription_status: 'active', // 'active' | 'frozen' | 'purged'
+    paid_until: null,
+    frozen_at: null,
+    purged_at: null,
     requires_email_verification: Boolean(requiresEmailVerification),
     mercado_pago_configured: false,
     mercado_pago_ativo: false,
@@ -509,4 +513,87 @@ export function createDefaultPhotographerProfile({
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
+}
+
+/**
+ * Política de Retenção, Congelamento e Limpeza no Cloudflare R2:
+ * - Mensal ('storage' / 'hybrid'):
+ *     • Em dia e dentro do espaço pago: NÃO expira e NÃO apaga nada.
+ *     • Parou de pagar (após 5 dias de carência): congela por 6 meses (180 dias).
+ *     • Após 6 meses congelado: expira definitivamente e limpa o R2.
+ * - Créditos ('credits'):
+ *     • Galeria disponível por 12 meses (365 dias).
+ *     • Após 12 meses: congela por 6 meses (180 dias), podendo descongelar por valor menor (30% em créditos, mín. 50) para renovar por +12 meses.
+ *     • Após 6 meses congelada: expira definitivamente e limpa a galeria no R2.
+ */
+export const RETENTION_POLICY = {
+  MONTHLY_GRACE_DAYS: 5,
+  MONTHLY_FREEZE_DAYS: 180,     // 6 meses congelado após parar de pagar
+  CREDITS_ACTIVE_DAYS: 365,     // 12 meses disponível no modo créditos
+  CREDITS_FREEZE_DAYS: 180,     // 6 meses congelado após os 12 meses
+  UNFREEZE_CREDIT_RATIO: 0.3,   // 30% dos créditos originais para descongelar (+12 meses)
+  UNFREEZE_MIN_CREDITS: 50,     // Mínimo de 50 créditos para descongelar uma galeria
+};
+
+export function calculateUnfreezeCredits(photoCount = 0) {
+  const n = Math.max(0, Math.floor(Number(photoCount) || 0));
+  return Math.max(RETENTION_POLICY.UNFREEZE_MIN_CREDITS, Math.ceil(n * RETENTION_POLICY.UNFREEZE_CREDIT_RATIO));
+}
+
+export function getPhotographerRetentionStatus(profile, now = new Date()) {
+  if (!profile) return { state: 'active', daysLeftInFreeze: null };
+  const mode = profile.billing_mode || 'storage';
+  if (mode === 'credits') return { state: 'active', daysLeftInFreeze: null };
+  if (profile.subscription_status === 'purged') return { state: 'purged', daysLeftInFreeze: 0 };
+
+  if (profile.subscription_status === 'frozen' || profile.frozen_at) {
+    const frozenDt = profile.frozen_at ? new Date(profile.frozen_at) : now;
+    const elapsedDays = Math.floor((now.getTime() - frozenDt.getTime()) / 86400000);
+    const left = Math.max(0, RETENTION_POLICY.MONTHLY_FREEZE_DAYS - elapsedDays);
+    return { state: 'frozen', daysLeftInFreeze: left, frozenAt: profile.frozen_at };
+  }
+
+  if (profile.plan && profile.plan !== 'starter' && profile.paid_until) {
+    const paidDt = new Date(profile.paid_until);
+    const overdueDays = Math.floor((now.getTime() - paidDt.getTime()) / 86400000);
+    if (overdueDays > RETENTION_POLICY.MONTHLY_GRACE_DAYS) {
+      return { state: 'frozen', daysLeftInFreeze: RETENTION_POLICY.MONTHLY_FREEZE_DAYS, overdueDays };
+    }
+  }
+  return { state: 'active', daysLeftInFreeze: null };
+}
+
+export function getGalleryRetentionStatus(evento, photographerProfile, now = new Date()) {
+  if (!evento) return { state: 'active' };
+  if (evento.lifecycle_status === 'purged' || evento.storage_removido) {
+    return { state: 'purged', daysLeftInFreeze: 0 };
+  }
+  const acct = getPhotographerRetentionStatus(photographerProfile, now);
+  if (acct.state === 'frozen' || acct.state === 'purged') {
+    return { state: acct.state, reason: 'subscription_overdue', daysLeftInFreeze: acct.daysLeftInFreeze };
+  }
+  const mode = evento.billing_mode || photographerProfile?.billing_mode || 'storage';
+  if (mode !== 'credits') {
+    return { state: 'active', neverExpiresWhilePaid: true };
+  }
+
+  const baseDate = new Date(evento.renewed_at || evento.data_criacao || evento.created_at || now);
+  const expiresAt = evento.expires_at
+    ? new Date(evento.expires_at)
+    : new Date(baseDate.getTime() + RETENTION_POLICY.CREDITS_ACTIVE_DAYS * 86400000);
+
+  if (evento.lifecycle_status === 'frozen' || evento.frozen_at || now >= expiresAt) {
+    const frozenDt = evento.frozen_at ? new Date(evento.frozen_at) : expiresAt;
+    const elapsedFreeze = Math.floor((now.getTime() - frozenDt.getTime()) / 86400000);
+    const left = Math.max(0, RETENTION_POLICY.CREDITS_FREEZE_DAYS - elapsedFreeze);
+    const photoCount = Number(evento.total_fotos || (Array.isArray(evento.fotos) ? evento.fotos.length : 0));
+    return {
+      state: 'frozen',
+      reason: 'credits_12m_expired',
+      daysLeftInFreeze: left,
+      unfreezeCredits: calculateUnfreezeCredits(photoCount),
+    };
+  }
+  const daysUntilFreeze = Math.max(0, Math.ceil((expiresAt.getTime() - now.getTime()) / 86400000));
+  return { state: 'active', daysUntilFreeze, expiresAt: expiresAt.toISOString() };
 }

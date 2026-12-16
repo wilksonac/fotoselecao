@@ -54,3 +54,14 @@ Este projeto é 100% independente do seu site atual (o `origin` antigo do Git j�
    ```
 2. Na Vercel, importe o novo repositório com **Root Directory = `frontend`**.
 3. Cadastre as variáveis de `frontend/.env.example` nas **Environment Variables** da Vercel e faça o deploy!
+
+## 5. Upgrade Automático (Mercado Pago) + Ciclo de Vida R2 (Congelamento e Limpeza)
+Para ativar o upgrade automático de planos/créditos via Webhook e o Cron diário de congelamento/limpeza no R2 (`/api/r2-lifecycle`, agendado em `vercel.json`), cadastre também na Vercel:
+- `MP_PLATFORM_ACCESS_TOKEN`: Access Token de produção da sua conta Mercado Pago (recebedor do SaaS).
+- `FIREBASE_SERVICE_ACCOUNT_JSON`: JSON da chave de Conta de Serviço do projeto Firebase (Configurações do Projeto → Contas de serviço → Gerar nova chave privada).
+- `APP_PUBLIC_URL`: URL oficial do SaaS (ex: `https://fotoselecao.com.br`).
+- `CRON_SECRET` *(opcional)*: segredo para proteger chamadas GET ao `/api/r2-lifecycle`.
+
+**Regras de Retenção configuradas:**
+- **Mensal (`storage` / `hybrid`):** enquanto pago e dentro do espaço, nunca expira. Se parar de pagar (> 5 dias de carência), congela por **6 meses (180 dias)** e só então limpa no R2. Se voltar a pagar antes dos 6 meses, o webhook descongela automaticamente.
+- **Créditos (`credits`):** cada galeria fica ativa por **12 meses (365 dias)** → congela por **6 meses (180 dias)** (descongelável por valor menor: **30% em créditos**, mín. 50 créditos, renovando por +12 meses) → após 6 meses congelada, limpa no R2.
